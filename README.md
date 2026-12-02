@@ -29,11 +29,13 @@ Dashboard web ini adalah portal administrasi dan analitik sesuai proposal. Pemin
 
 ### Katalog edukasi penyakit
 
+Kategori keparahan tidak digunakan pada katalog penyakit dan sudah dihapus dari formulir serta tabelnya. Untuk database lama, jalankan [`database/migrations/20261202_remove_severity_from_disease_catalog.sql`](./database/migrations/20261202_remove_severity_from_disease_catalog.sql). Kategori keparahan pada data pemindaian tetap digunakan secara terpisah.
+
 Halaman `management_penyakit.php` menyediakan CRUD katalog penyakit. Nama penyakit, penyebab, kategori keparahan, dan rekomendasi disimpan pada tabel MySQL `disease_catalog`. Jalankan migrasi [`database/migrations/20261022_create_disease_catalog.sql`](./database/migrations/20261022_create_disease_catalog.sql) pada database `tilikpadi` melalui phpMyAdmin. Jika tabel katalog sudah dibuat sebelumnya, jalankan juga [`database/migrations/20261121_make_disease_catalog_ratio_optional.sql`](./database/migrations/20261121_make_disease_catalog_ratio_optional.sql); migrasi ini mempertahankan data rasio lama tetapi mengizinkan katalog disimpan tanpa rasio.
 
-Kategori keparahan dipilih langsung saat mengelola penyakit: Ringan, Sedang, atau Parah. Gambar JPG, PNG, atau WEBP (maksimal 5 MB) disimpan di Firebase Storage; aplikasi menyimpan lokasi objeknya di MySQL dan membuat URL bertanda tangan yang berlaku satu jam saat gambar ditampilkan.
+Gambar JPG, PNG, atau WEBP (maksimal 5 MB) disimpan secara lokal di `uploads/disease_catalog/`, sedangkan lokasi gambar disimpan di MySQL. Folder ini berada di server Laragon dan tidak disertakan dalam Git; salin folder tersebut secara terpisah jika memindahkan aplikasi atau basis datanya. Perubahan penyimpanan lokal ini hanya berlaku untuk gambar katalog penyakit. Gambar pemindaian pada riwayat tetap memakai Firebase Storage dan memerlukan `FIREBASE_STORAGE_BUCKET`.
 
-Atur environment variable `FIREBASE_STORAGE_BUCKET` dengan nama bucket dari Firebase Console, misalnya lewat PowerShell `setx FIREBASE_STORAGE_BUCKET "nama-bucket-anda"`, lalu mulai ulang Apache/Laragon. Akun layanan pada `FIREBASE_CREDENTIALS` (atau `config/firebase_key.json`) harus memiliki izin mengunggah, membaca, dan menghapus objek pada bucket Storage. Jangan memasukkan kredensial Firebase ke source control.
+Catatan: kolom Pencegahan katalog kini disimpan dan ditampilkan pada tabel. Untuk database lama, jalankan [`database/migrations/20261202_add_prevention_to_disease_catalog.sql`](./database/migrations/20261202_add_prevention_to_disease_catalog.sql); data katalog yang sudah ada akan menampilkan “Belum diisi” sampai diperbarui.
 
 ### Manajemen akun pengguna
 

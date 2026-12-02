@@ -6,7 +6,7 @@ require_once __DIR__ . '/includes/auth.php';
 require_login();
 
 require_once __DIR__ . '/config/database.php';
-require_once __DIR__ . '/includes/firebase_storage.php';
+require_once __DIR__ . '/includes/disease_catalog_local_storage.php';
 
 $catalogMessage = null;
 $catalogMessageType = 'success';
@@ -14,14 +14,15 @@ $catalogError = null;
 $catalogRecords = [];
 $storageReady = is_string(getenv('FIREBASE_STORAGE_BUCKET'))
     && trim((string) getenv('FIREBASE_STORAGE_BUCKET')) !== '';
-$catalogStorageWarning = $storageReady
-    ? null
-    : 'Firebase Storage belum dikonfigurasi. Atur FIREBASE_STORAGE_BUCKET lalu mulai ulang Apache/Laragon sebelum mengunggah gambar.';
+$catalogStorageWarning = null;
+if ($storageReady) {
+    require_once __DIR__ . '/includes/firebase_storage.php';
+}
 $catalogForm = [
     'id' => '',
     'disease_name' => '',
     'cause' => '',
-    'severity' => '',
+    'prevention' => '',
     'recommendation' => '',
     'image_path' => '',
 ];
@@ -33,7 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'id' => (string) ($_POST['id'] ?? ''),
             'disease_name' => (string) ($_POST['disease_name'] ?? ''),
             'cause' => (string) ($_POST['cause'] ?? ''),
-            'severity' => (string) ($_POST['severity'] ?? ''),
+            'prevention' => (string) ($_POST['prevention'] ?? ''),
             'recommendation' => (string) ($_POST['recommendation'] ?? ''),
             'image_path' => '',
         ];
@@ -65,15 +66,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $delete->bind_param('i', $id);
             $delete->execute();
 
-            try {
-                firebase_storage_delete_image((string) $record['image_path']);
-                $_SESSION['disease_catalog_flash'] = ['type' => 'success', 'message' => 'Data penyakit dan gambar referensi berhasil dihapus.'];
-            } catch (Throwable $exception) {
-                error_log('Disease catalog image cleanup failed: ' . $exception->getMessage());
-                $_SESSION['disease_catalog_flash'] = [
-                    'type' => 'warning',
-                    'message' => 'Data katalog berhasil dihapus, tetapi gambar di Firebase Storage belum dapat dihapus.',
-                ];
+            $imagePath = (string) $record['image_path'];
+            if ($imagePath === '') {
+                $_SESSION['disease_catalog_flash'] = ['type' => 'success', 'message' => 'Data penyakit berhasil dihapus.'];
+            } else {
+                try {
+                    if (disease_catalog_is_local_image($imagePath)) {
+                        disease_catalog_delete_local_image($imagePath);
+                    } elseif ($storageReady) {
+                        firebase_storage_delete_image($imagePath);
+                    } else {
+                        throw new RuntimeException('Gambar lama tersimpan di Firebase Storage yang belum dikonfigurasi.');
+                    }
+                    $_SESSION['disease_catalog_flash'] = ['type' => 'success', 'message' => 'Data penyakit dan gambar referensi berhasil dihapus.'];
+                } catch (Throwable $exception) {
+                    error_log('Disease catalog image cleanup failed: ' . $exception->getMessage());
+                    $_SESSION['disease_catalog_flash'] = [
+                        'type' => 'warning',
+                        'message' => 'Data katalog berhasil dihapus, tetapi berkas gambar lama tidak dapat dihapus dari penyimpanannya.',
+                    ];
+                }
             }
 
             header('Location: management_penyakit.php');
@@ -87,7 +99,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $id = trim((string) ($_POST['id'] ?? ''));
         $diseaseName = trim((string) ($_POST['disease_name'] ?? ''));
         $cause = trim((string) ($_POST['cause'] ?? ''));
-        $severity = trim((string) ($_POST['severity'] ?? ''));
+        $prevention = trim((string) ($_POST['prevention'] ?? ''));
         $recommendation = trim((string) ($_POST['recommendation'] ?? ''));
         $editId = $id === '' ? null : filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 
@@ -100,8 +112,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($cause === '' || mb_strlen($cause, 'UTF-8') > 10000) {
             throw new InvalidArgumentException('Penyebab wajib diisi dan maksimal 10.000 karakter.');
         }
-        if (!in_array($severity, ['Ringan', 'Sedang', 'Parah'], true)) {
-            throw new InvalidArgumentException('Kategori keparahan tidak valid.');
+        if ($prevention === '' || mb_strlen($prevention, 'UTF-8') > 10000) {
+            throw new InvalidArgumentException('Pencegahan wajib diisi dan maksimal 10.000 karakter.');
         }
         if ($recommendation === '' || mb_strlen($recommendation, 'UTF-8') > 10000) {
             throw new InvalidArgumentException('Rekomendasi penanganan wajib diisi dan maksimal 10.000 karakter.');
@@ -144,30 +156,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new InvalidArgumentException('Format gambar harus JPG, PNG, atau WEBP.');
             }
 
-            $newImagePath = firebase_storage_upload_image(
-                $upload['tmp_name'],
-                $contentType,
-                $imageTypes[$contentType]
-            );
+            $newImagePath = disease_catalog_store_local_image($upload['tmp_name'], $imageTypes[$contentType]);
         }
 
         $imagePath = $newImagePath ?? $existingImagePath;
 
         if ($editId === null) {
             $statement = $connection->prepare(
-                'INSERT INTO disease_catalog (disease_name, cause, severity, recommendation, image_path)
+                'INSERT INTO disease_catalog (disease_name, cause, prevention, recommendation, image_path)
                  VALUES (?, ?, ?, ?, ?)'
             );
-            $statement->bind_param('sssss', $diseaseName, $cause, $severity, $recommendation, $imagePath);
+            $statement->bind_param('sssss', $diseaseName, $cause, $prevention, $recommendation, $imagePath);
             $statement->execute();
             $successMessage = 'Informasi penyakit berhasil ditambahkan.';
         } else {
             $statement = $connection->prepare(
                 'UPDATE disease_catalog
-                 SET disease_name = ?, cause = ?, severity = ?, recommendation = ?, image_path = ?
+                 SET disease_name = ?, cause = ?, prevention = ?, recommendation = ?, image_path = ?
                  WHERE id = ?'
             );
-            $statement->bind_param('sssssi', $diseaseName, $cause, $severity, $recommendation, $imagePath, $editId);
+            $statement->bind_param('sssssi', $diseaseName, $cause, $prevention, $recommendation, $imagePath, $editId);
             $statement->execute();
             $successMessage = 'Informasi penyakit berhasil diperbarui.';
         }
@@ -175,11 +183,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $successType = 'success';
         if ($newImagePath !== null && $existingImagePath !== '') {
             try {
-                firebase_storage_delete_image($existingImagePath);
+                if (disease_catalog_is_local_image($existingImagePath)) {
+                    disease_catalog_delete_local_image($existingImagePath);
+                } elseif ($storageReady) {
+                    firebase_storage_delete_image($existingImagePath);
+                } else {
+                    throw new RuntimeException('Gambar lama tersimpan di Firebase Storage yang belum dikonfigurasi.');
+                }
             } catch (Throwable $exception) {
                 error_log('Disease catalog replaced image cleanup failed: ' . $exception->getMessage());
                 $successType = 'warning';
-                $successMessage .= ' Gambar lama masih tersimpan di Firebase Storage.';
+                $successMessage .= ' Gambar lama tidak dapat dihapus dari penyimpanan sebelumnya.';
             }
         }
 
@@ -192,13 +206,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } catch (Throwable $exception) {
         if ($newImagePath !== null) {
             try {
-                firebase_storage_delete_image($newImagePath);
+                if (disease_catalog_is_local_image($newImagePath)) {
+                    disease_catalog_delete_local_image($newImagePath);
+                } elseif ($storageReady) {
+                    firebase_storage_delete_image($newImagePath);
+                }
             } catch (Throwable $cleanupException) {
                 error_log('Disease catalog failed upload cleanup failed: ' . $cleanupException->getMessage());
             }
         }
         error_log('Disease catalog save failed: ' . $exception->getMessage());
-        $catalogMessage = 'Penyimpanan katalog gagal. Pastikan MySQL Laragon dan konfigurasi Firebase Storage tersedia.';
+        $catalogMessage = 'Penyimpanan katalog gagal. Pastikan MySQL Laragon aktif dan folder uploads/disease_catalog dapat ditulis.';
         $catalogMessageType = 'danger';
     }
 }
@@ -231,17 +249,28 @@ try {
         ->query('SELECT * FROM disease_catalog ORDER BY disease_name ASC')
         ->fetch_all(MYSQLI_ASSOC);
     foreach ($catalogRecords as &$record) {
-        if ($storageReady) {
+        $imagePath = (string) $record['image_path'];
+        if (disease_catalog_is_local_image($imagePath)) {
             try {
-                $record['image_url'] = firebase_storage_image_url((string) $record['image_path']);
+                $record['image_url'] = disease_catalog_local_image_url($imagePath);
             } catch (Throwable $exception) {
                 error_log('Disease catalog image URL generation failed: ' . $exception->getMessage());
-                $storageReady = false;
                 $record['image_url'] = null;
-                $catalogStorageWarning = 'Gambar tidak dapat dimuat. Pastikan FIREBASE_STORAGE_BUCKET dan izin Storage pada akun layanan sudah benar.';
+                $catalogStorageWarning = 'Sebagian gambar lokal tidak ditemukan. Pastikan folder uploads/disease_catalog tersedia.';
+            }
+        } elseif ($storageReady && $imagePath !== '') {
+            try {
+                $record['image_url'] = firebase_storage_image_url($imagePath);
+            } catch (Throwable $exception) {
+                error_log('Disease catalog legacy image URL generation failed: ' . $exception->getMessage());
+                $record['image_url'] = null;
+                $catalogStorageWarning = 'Sebagian gambar lama di Firebase Storage tidak dapat dimuat. Periksa konfigurasi dan izin Firebase.';
             }
         } else {
             $record['image_url'] = null;
+            if ($imagePath !== '') {
+                $catalogStorageWarning = 'Sebagian gambar lama masih tersimpan di Firebase Storage dan tidak dapat ditampilkan tanpa konfigurasi Firebase Storage.';
+            }
         }
         if ((string) $record['id'] === (string) ($catalogForm['id'] ?? '')) {
             $catalogForm['image_url'] = $record['image_url'];
@@ -271,15 +300,14 @@ try {
   <link rel="stylesheet" href="assets/libs/apexcharts/apexcharts.css">
   <link rel="stylesheet" href="assets/libs/flatpickr/flatpickr.min.css">
 
-  <link rel="stylesheet" href="assets/css/main.css?v=202611210112">
+  <link rel="stylesheet" href="assets/css/main.css?v=202612022050">
 </head>
 
 <body>
 
   <div class="sidebar-wrapper" id="sidebar">
     <a href="index.php" class="sidebar-brand">
-      <img src="assets/images/favicon.png" alt="Logo Tilik Padi" class="brand-logo-image">
-      <span>Admin Tilik Padi</span>
+      <img src="assets/images/newlogo.jpg" alt="Logo Tilik Padi" class="brand-logo-image">
     </a>
 
     <div class="flex-grow-1 overflow-y-auto">
@@ -366,7 +394,7 @@ try {
         <ol class="breadcrumb mb-0">
           <li class="breadcrumb-item"><a href="index.php" class="text-decoration-none text-muted-green">Beranda</a></li>
           <li class="breadcrumb-item text-muted-green">Manajemen</li>
-          <li class="breadcrumb-item active text-main" aria-current="page">Katalog Penyakit</li>
+          <li class="breadcrumb-item active text-main" aria-current="page">Gambar Penyakit</li>
         </ol>
       </nav>
     </div>
@@ -386,7 +414,7 @@ try {
         <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
           <div>
             <h2 class="h5 mb-1" id="disease-form-title"><?= $catalogForm['id'] !== '' ? 'Ubah Informasi Penyakit' : 'Tambah Informasi Penyakit' ?></h2>
-            <p class="text-muted mb-0">Data teks disimpan di MySQL Laragon; gambar referensi disimpan di Firebase Storage.</p>
+          
           </div>
           <?php if ($catalogForm['id'] !== ''): ?>
             <a href="management_penyakit.php" class="btn btn-outline-secondary btn-sm">Batal mengubah</a>
@@ -398,43 +426,45 @@ try {
           <input type="hidden" name="action" value="save">
           <input type="hidden" name="id" value="<?= escape_html((string) $catalogForm['id']) ?>">
 
-          <div class="col-12 col-lg-6">
-            <label class="form-label" for="disease-name">Nama Penyakit <span class="text-danger">*</span></label>
-            <input class="form-control" type="text" id="disease-name" name="disease_name" maxlength="150" required
-              placeholder="Contoh: Hawar Daun Bakteri" value="<?= escape_html((string) $catalogForm['disease_name']) ?>">
-          </div>
-          <div class="col-12 col-lg-6">
-            <label class="form-label" for="severity">Kategori Keparahan <span class="text-danger">*</span></label>
-            <select class="form-select" id="severity" name="severity" required>
-              <option value="" <?= $catalogForm['severity'] === '' ? 'selected' : '' ?> disabled>Pilih kategori keparahan</option>
-              <?php foreach (['Ringan', 'Sedang', 'Parah'] as $severityOption): ?>
-                <option value="<?= escape_html($severityOption) ?>" <?= $catalogForm['severity'] === $severityOption ? 'selected' : '' ?>><?= escape_html($severityOption) ?></option>
-              <?php endforeach; ?>
-            </select>
-          </div>
-          <div class="col-12 col-lg-6">
-            <label class="form-label" for="disease-cause">Penyebab / Patogen <span class="text-danger">*</span></label>
-            <textarea class="form-control" id="disease-cause" name="cause" rows="4" maxlength="10000" required
-              placeholder="Jelaskan patogen atau faktor penyebab penyakit."><?= escape_html((string) $catalogForm['cause']) ?></textarea>
-          </div>
-          <div class="col-12">
-            <label class="form-label" for="recommendation">Rekomendasi Penanganan <span class="text-danger">*</span></label>
-            <textarea class="form-control" id="recommendation" name="recommendation" rows="4" maxlength="10000" required
-              placeholder="Contoh: pengaturan irigasi, pemupukan, atau bahan pengendalian yang sesuai."><?= escape_html((string) $catalogForm['recommendation']) ?></textarea>
-          </div>
-          <div class="col-12 col-lg-8">
-            <label class="form-label" for="reference-image">Gambar Referensi <?= $catalogForm['id'] === '' ? '<span class="text-danger">*</span>' : '' ?></label>
-            <input class="form-control" type="file" id="reference-image" name="reference_image" accept="image/jpeg,image/png,image/webp" <?= $catalogForm['id'] === '' ? 'required' : '' ?> aria-describedby="image-guide">
-            <div class="form-text" id="image-guide">JPG, PNG, atau WEBP; maksimal 5 MB. Gunakan gambar pembanding daun sehat dan daun sakit.</div>
-          </div>
+        <div class="row g-3 text-start">
+  <div class="col-12">
+    <label class="form-label" for="disease-name">Nama Penyakit <span class="text-danger">*</span></label>
+    <input class="form-control" type="text" id="disease-name" name="disease_name" maxlength="150" required
+      placeholder="Contoh: Hawar Daun Bakteri" value="<?= escape_html((string) $catalogForm['disease_name']) ?>">
+  </div>
+
+  <div class="col-12">
+    <label class="form-label" for="disease-cause">Penyebab Penyakit <span class="text-danger">*</span></label>
+    <textarea class="form-control" id="disease-cause" name="cause" rows="4" maxlength="10000" required
+      placeholder="Jelaskan patogen atau faktor penyebab penyakit."><?= escape_html((string) $catalogForm['cause']) ?></textarea>
+  </div>
+
+  <div class="col-12">
+    <label class="form-label" for="prevention">Pencegahan Penyakit <span class="text-danger">*</span></label>
+    <textarea class="form-control" id="prevention" name="prevention" rows="4" maxlength="10000" required
+      placeholder="Contoh: penggunaan benih sehat, jarak tanam ideal, dan sanitasi lahan."><?= escape_html((string) ($catalogForm['prevention'] ?? '')) ?></textarea>
+  </div>
+
+  <div class="col-12">
+    <label class="form-label" for="recommendation">Rekomendasi Penanganan Penyakit <span class="text-danger">*</span></label>
+    <textarea class="form-control" id="recommendation" name="recommendation" rows="4" maxlength="10000" required
+      placeholder="Contoh: pengaturan irigasi, pemupukan, atau bahan pengendalian yang sesuai."><?= escape_html((string) $catalogForm['recommendation']) ?></textarea>
+  </div>
+
+  <div class="col-12">
+    <label class="form-label" for="reference-image">Upload Gambar Penyakit <?= $catalogForm['id'] === '' ? '<span class="text-danger">*</span>' : '' ?></label>
+    <input class="form-control" type="file" id="reference-image" name="reference_image" accept="image/jpeg,image/png,image/webp" <?= $catalogForm['id'] === '' ? 'required' : '' ?> aria-describedby="image-guide">
+    <div class="form-text" id="image-guide">JPG, PNG, atau WEBP; maksimal 5 MB. Gambar disimpan di server Laragon pada folder lokal, bukan Firebase Storage.</div>
+  </div>
+</div>
           <?php if (!empty($catalogForm['image_url'])): ?>
-            <div class="col-12 col-lg-4">
+            <div class="col-12">
               <div class="form-label">Gambar tersimpan saat ini</div>
               <img src="<?= escape_html((string) $catalogForm['image_url']) ?>" alt="Gambar referensi penyakit saat ini" class="img-thumbnail" style="max-height: 120px">
             </div>
           <?php endif; ?>
-          <div class="col-12 d-flex justify-content-end">
-            <button class="btn btn-success" type="submit"><i class="bi bi-cloud-arrow-up me-1"></i><?= $catalogForm['id'] !== '' ? 'Simpan Perubahan' : 'Simpan Penyakit' ?></button>
+          <div class="col-12 d-flex justify-content-start">
+            <button class="btn btn-success" type="submit"><i class="bi bi-upload me-1"></i><?= $catalogForm['id'] !== '' ? 'Simpan Perubahan' : 'Simpan Penyakit' ?></button>
           </div>
         </form>
       </div>
@@ -444,7 +474,7 @@ try {
       <div class="card-body p-4">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
           <div>
-            <h2 class="h5 mb-1" id="catalog-list-title">Katalog Edukasi Penyakit</h2>
+            <h2 class="h5 mb-1" id="catalog-list-title">Gambar Edukasi Penyakit</h2>
             <p class="text-muted mb-0">Jumlah data: <?= count($catalogRecords) ?></p>
           </div>
           <div class="input-group" style="max-width: 320px">
@@ -457,10 +487,10 @@ try {
             <thead>
               <tr>
                 <th scope="col">Penyakit</th>
-                <th scope="col">Penyebab</th>
-                <th scope="col">Keparahan</th>
-                <th scope="col">Rekomendasi</th>
-                <th scope="col">Gambar</th>
+                <th scope="col">Penyebab Penyakit</th>
+                <th scope="col">Pencegahan Penyakit</th>
+                <th scope="col">Rekomendasi Penanganan</th>
+                <th scope="col">Gambar Penyakit</th>
                 <th scope="col" class="text-end">Aksi</th>
               </tr>
             </thead>
@@ -472,8 +502,12 @@ try {
                   <tr data-catalog-row>
                     <td><strong><?= escape_html((string) $record['disease_name']) ?></strong></td>
                     <td class="text-wrap" style="min-width: 180px; max-width: 260px"><?= nl2br(escape_html((string) $record['cause'])) ?></td>
-                    <td>
-                      <span class="badge text-bg-<?= $record['severity'] === 'Parah' ? 'danger' : ($record['severity'] === 'Sedang' ? 'warning' : 'success') ?>"><?= escape_html((string) $record['severity']) ?></span>
+                    <td class="text-wrap" style="min-width: 200px; max-width: 320px">
+                      <?php if (is_string($record['prevention'] ?? null) && $record['prevention'] !== ''): ?>
+                        <?= nl2br(escape_html($record['prevention'])) ?>
+                      <?php else: ?>
+                        <span class="text-muted small">Belum diisi</span>
+                      <?php endif; ?>
                     </td>
                     <td class="text-wrap" style="min-width: 200px; max-width: 320px"><?= nl2br(escape_html((string) $record['recommendation'])) ?></td>
                     <td>

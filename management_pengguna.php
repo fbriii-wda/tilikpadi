@@ -323,15 +323,14 @@ foreach ($userRecords as $userRecord) {
   <link rel="stylesheet" href="assets/libs/apexcharts/apexcharts.css">
   <link rel="stylesheet" href="assets/libs/flatpickr/flatpickr.min.css">
 
-  <link rel="stylesheet" href="assets/css/main.css?v=202611210112">
+  <link rel="stylesheet" href="assets/css/main.css?v=202612022050">
 </head>
 
 <body>
 
   <div class="sidebar-wrapper" id="sidebar">
     <a href="index.php" class="sidebar-brand">
-      <img src="assets/images/favicon.png" alt="Logo Tilik Padi" class="brand-logo-image">
-      <span>Admin Tilik Padi</span>
+      <img src="assets/images/newlogo.jpg" alt="Logo Tilik Padi" class="brand-logo-image">
     </a>
 
     <div class="flex-grow-1 overflow-y-auto">
@@ -401,7 +400,7 @@ foreach ($userRecords as $userRecord) {
             <i class="bi bi-chevron-down navbar-profile-caret"></i>
           </button>
           <ul class="dropdown-menu dropdown-menu-end dropdown-menu-profile" aria-labelledby="profile-dropdown">
-            <li class="dropdown-header">Selamat datang!</li>
+            <li class="dropdown-header">Selamat Datang!</li>
             <li><a class="dropdown-item text-danger" href="logout.php"><i class="bi bi-box-arrow-right"></i>
                 Keluar</a></li>
           </ul>
@@ -412,7 +411,7 @@ foreach ($userRecords as $userRecord) {
     <div class="page-header">
       <div>
         <h1 class="page-title">Manajemen Pengguna</h1>
-        <p class="page-subtitle">Kelola akun petani dan administrator.</p>
+        <p class="page-subtitle">Kelola Akun Petani dan Administrator.</p>
       </div>
       <nav aria-label="navigasi jejak">
         <ol class="breadcrumb mb-0">
@@ -482,12 +481,12 @@ foreach ($userRecords as $userRecord) {
       <div class="card-body p-4">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
           <div>
-            <h2 class="h5 mb-1" id="firebase-user-list-title">Pengguna Aplikasi (Firebase Authentication)</h2>
+            <h2 class="h5 mb-1" id="firebase-user-list-title">Pengguna Aplikasi</h2>
             <p class="text-muted mb-0">Menampilkan <?= count($firebaseUsers) ?> akun Firebase<?= count($firebaseUsers) === 1000 ? ' pertama (batas 1.000)' : '' ?>. Kredensial kata sandi tidak tersedia untuk ditampilkan.</p>
           </div>
           <div class="input-group" style="max-width: 320px">
             <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
-            <input class="form-control" type="search" id="firebase-user-search" placeholder="Cari UID, nama, atau email..." aria-label="Cari akun Firebase">
+            <input class="form-control" type="search" id="firebase-user-search" placeholder="Cari nama, atau email..." aria-label="Cari akun Firebase">
           </div>
         </div>
         <div class="table-responsive">
@@ -495,7 +494,7 @@ foreach ($userRecords as $userRecord) {
             <thead>
               <tr>
                 <th scope="col">Nama</th>
-                <th scope="col">Email / Firebase UID</th>
+                <th scope="col">Email / Firebase UIDss</th>
                 <th scope="col">Status Akun</th>
                 <th scope="col">Terdaftar</th>
                 <th scope="col">Login Terakhir</th>
@@ -554,7 +553,7 @@ foreach ($userRecords as $userRecord) {
       <div class="card-body p-4">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
           <div>
-            <h2 class="h5 mb-1" id="user-list-title">Akun Portal (MySQL)</h2>
+            <h2 class="h5 mb-1" id="user-list-title">Akun Portal</h2>
             <p class="text-muted mb-0">Total <?= count($userRecords) ?> akun untuk login ke portal web. Kata sandi tidak ditampilkan.</p>
           </div>
           <div class="input-group" style="max-width: 320px">

@@ -74,7 +74,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <link rel="stylesheet" href="assets/libs/bootstrap/css/bootstrap.min.css">
     <link rel="stylesheet" href="assets/libs/bootstrap-icons/bootstrap-icons.css">
     
-    <link rel="stylesheet" href="assets/css/main.css?v=202611210114">
+    <link rel="stylesheet" href="assets/css/main.css?v=202612022050">
 </head>
 <body>
 
@@ -85,7 +85,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <div class="login-card">
             
             <a href="page-login.php" class="login-brand text-decoration-none">
-                <img src="assets/images/favicon.png" alt="Logo Tilik Padi" class="brand-logo-image login-page-logo">
+                <img src="assets/images/newlogo.jpg" alt="Logo Tilik Padi" class="brand-logo-image login-page-logo">
             </a>
             
             <p class="login-subtitle">Silakan masuk untuk mengakses dasbor.</p>

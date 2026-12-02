@@ -78,15 +78,14 @@ try {
   <link rel="stylesheet" href="assets/libs/apexcharts/apexcharts.css">
   <link rel="stylesheet" href="assets/libs/flatpickr/flatpickr.min.css">
 
-  <link rel="stylesheet" href="assets/css/main.css?v=202611210112">
+  <link rel="stylesheet" href="assets/css/main.css?v=202612022050">
 </head>
 
 <body>
 
   <div class="sidebar-wrapper" id="sidebar">
     <a href="index.php" class="sidebar-brand">
-      <img src="assets/images/favicon.png" alt="Logo Tilik Padi" class="brand-logo-image">
-      <span>Admin Tilik Padi</span>
+      <img src="assets/images/newlogo.jpg" alt="Logo Tilik Padi" class="brand-logo-image">
     </a>
 
     <div class="flex-grow-1 overflow-y-auto">
@@ -206,11 +205,12 @@ try {
             <thead>
               <tr>
                 <th scope="col">Waktu Pemindaian</th>
-                <th scope="col">Citra Daun</th>
                 <th scope="col">Pengguna</th>
-                <th scope="col">Hasil Penyakit</th>
-                <th scope="col">Tingkat Kepercayaan</th>
-                <th scope="col">Keparahan Infeksi</th>
+                <th scope="col">Nama Penyakit</th>
+                <th scope="col">Gambar Penyakit</th>
+                <th scope="col">Penyebab Penyakit</th>
+                <th scope="col">Pencegahan Penyakit</th>
+                 <th scope="col">Rekomendasi Penanganan Penyakit</th>
               </tr>
             </thead>
             <tbody>
@@ -271,7 +271,7 @@ try {
             </tbody>
           </table>
         </div>
-        <p class="small text-muted mb-0">Menampilkan maksimal 100 pemindaian, diurutkan berdasarkan frekuensi penyakit lalu waktu terbaru. Laporan Excel memuat logo, tabel data pemindaian, serta path citra. Persentase infeksi ditampilkan bila tersedia dari proses deteksi.</p>
+        <p class="small text-muted mb-0">Menampilkan maksimal 100 pemindaian, diurutkan berdasarkan frekuensi penyakit lalu waktu terbaru. Ekspor Excel mengikuti kolom tabel; pencegahan belum tersedia karena belum disimpan di database.</p>
       </div>
     </section>
 

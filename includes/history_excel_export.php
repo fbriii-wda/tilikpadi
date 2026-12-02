@@ -40,50 +40,37 @@ function history_excel_cell_xml(string $reference, mixed $value, int $style, boo
 function history_excel_create_sheet_xml(array $records): string
 {
     $headers = [
-        'ID Pemindaian',
         'Waktu Pemindaian',
-        'ID Pengguna',
-        'Nama Pengguna',
-        'Email Pengguna',
+        'Pengguna',
         'Nama Penyakit',
-        'Skor Kepercayaan (0-1)',
-        'Tingkat Kepercayaan (%)',
-        'Keparahan',
-        'Area Terinfeksi (%)',
-        'Deskripsi Keparahan',
-        'Path Citra',
+        'Gambar Penyakit',
+        'Penyebab Penyakit',
+        'Pencegahan Penyakit',
+        'Rekomendasi Penanganan Penyakit',
     ];
     $lastRow = count($records) + 6;
     $xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
         . 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
         . '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'
-        . '<dimension ref="A1:L' . $lastRow . '"/>'
+        . '<dimension ref="A1:G' . $lastRow . '"/>'
         . '<sheetViews><sheetView showGridLines="0" tabSelected="1" workbookViewId="0">'
         . '<pane ySplit="6" topLeftCell="A7" activePane="bottomLeft" state="frozen"/>'
         . '<selection pane="bottomLeft" activeCell="A7" sqref="A7"/>'
         . '</sheetView></sheetViews>'
         . '<sheetFormatPr defaultRowHeight="22"/>'
         . '<cols>'
-        . '<col min="1" max="1" width="15" customWidth="1"/>'
-        . '<col min="2" max="2" width="22" customWidth="1"/>'
-        . '<col min="3" max="3" width="14" customWidth="1"/>'
-        . '<col min="4" max="4" width="24" customWidth="1"/>'
-        . '<col min="5" max="5" width="28" customWidth="1"/>'
-        . '<col min="6" max="6" width="24" customWidth="1"/>'
-        . '<col min="7" max="8" width="22" customWidth="1"/>'
-        . '<col min="9" max="9" width="17" customWidth="1"/>'
-        . '<col min="10" max="10" width="19" customWidth="1"/>'
-        . '<col min="11" max="11" width="34" customWidth="1"/>'
-        . '<col min="12" max="12" width="38" customWidth="1"/>'
+        . '<col min="1" max="1" width="22" customWidth="1"/>'
+        . '<col min="2" max="2" width="28" customWidth="1"/>'
+        . '<col min="3" max="3" width="26" customWidth="1"/>'
+        . '<col min="4" max="4" width="38" customWidth="1"/>'
+        . '<col min="5" max="7" width="42" customWidth="1"/>'
         . '</cols><sheetData>';
 
-    $xml .= '<row r="1" ht="42" customHeight="1">'
-        . history_excel_cell_xml('A1', '', 13)
-        . history_excel_cell_xml('B1', 'TILIK PADI', 13)
+    $xml .= '<row r="1" ht="64" customHeight="1">'
+        . history_excel_cell_xml('A1', 'TILIK PADI', 13)
         . '</row><row r="2" ht="24" customHeight="1">'
-        . history_excel_cell_xml('A2', '', 14)
-        . history_excel_cell_xml('B2', 'Laporan riwayat pemantauan tanaman padi', 14)
+        . history_excel_cell_xml('A2', 'Laporan riwayat pemantauan tanaman padi', 14)
         . '</row><row r="3" ht="10" customHeight="1"/>'
         . '<row r="4" ht="30" customHeight="1">'
         . history_excel_cell_xml('A4', 'TOTAL PEMINDAIAN   |   ' . count($records) . ' data terbaru', 15)
@@ -100,8 +87,6 @@ function history_excel_create_sheet_xml(array $records): string
         $rowNumber = $recordIndex + 7;
         $alternate = ($recordIndex % 2) === 1;
         $textStyle = $alternate ? 6 : 5;
-        $numberStyle = $alternate ? 8 : 7;
-        $percentStyle = $alternate ? 10 : 9;
         $dateStyle = $alternate ? 12 : 11;
         $detectedAt = null;
         if (is_string($record['tanggal_deteksi'] ?? null)) {
@@ -109,23 +94,17 @@ function history_excel_create_sheet_xml(array $records): string
             $detectedAt = ($dateTime->getTimestamp() + $dateTime->getOffset()) / 86400 + 25569;
         }
 
-        $confidence = $record['confidence'] === null ? null : (float) $record['confidence'];
-        $infectedRatio = $record['infected_ratio_percent'] === null
-            ? null
-            : (float) $record['infected_ratio_percent'];
+        $userName = is_string($record['user_name'] ?? null) ? $record['user_name'] : '';
+        $userEmail = is_string($record['user_email'] ?? null) ? $record['user_email'] : '';
+        $userDisplay = $userEmail === '' ? $userName : $userName . ' (' . $userEmail . ')';
         $values = [
-            [$record['id_detection'] === null ? null : (int) $record['id_detection'], $numberStyle, true],
             [$detectedAt, $dateStyle, true],
-            [$record['id_user'] === null ? null : (int) $record['id_user'], $numberStyle, true],
-            [is_string($record['user_name'] ?? null) ? $record['user_name'] : '', $textStyle, false],
-            [is_string($record['user_email'] ?? null) ? $record['user_email'] : '', $textStyle, false],
+            [$userDisplay, $textStyle, false],
             [is_string($record['nama_penyakit'] ?? null) ? $record['nama_penyakit'] : '', $textStyle, false],
-            [$confidence, $numberStyle, true],
-            [$confidence === null ? null : $confidence * 100, $percentStyle, true],
-            [is_string($record['label_keparahan'] ?? null) ? $record['label_keparahan'] : '', $textStyle, false],
-            [$infectedRatio, $percentStyle, true],
-            [is_string($record['severity_description'] ?? null) ? $record['severity_description'] : '', $textStyle, false],
             [is_string($record['image_path'] ?? null) ? $record['image_path'] : '', $textStyle, false],
+            [is_string($record['cause'] ?? null) ? $record['cause'] : '', $textStyle, false],
+            [is_string($record['prevention'] ?? null) ? $record['prevention'] : '', $textStyle, false],
+            [is_string($record['recommendation'] ?? null) ? $record['recommendation'] : '', $textStyle, false],
         ];
 
         $xml .= '<row r="' . $rowNumber . '" ht="32" customHeight="1">';
@@ -141,9 +120,9 @@ function history_excel_create_sheet_xml(array $records): string
     }
 
     return $xml . '</sheetData>'
-        . '<autoFilter ref="A6:L' . $lastRow . '"/>'
-        . '<mergeCells count="4"><mergeCell ref="B1:L1"/><mergeCell ref="B2:L2"/>'
-        . '<mergeCell ref="A4:F4"/><mergeCell ref="G4:L4"/></mergeCells>'
+        . '<autoFilter ref="A6:G' . $lastRow . '"/>'
+        . '<mergeCells count="4"><mergeCell ref="A1:G1"/><mergeCell ref="A2:G2"/>'
+        . '<mergeCell ref="A4:D4"/><mergeCell ref="E4:G4"/></mergeCells>'
         . '<pageMargins left="0.25" right="0.25" top="0.5" bottom="0.5" header="0.2" footer="0.2"/>'
         . '<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0" paperSize="9"/>'
         . '<drawing r:id="rId1"/></worksheet>';
@@ -192,8 +171,8 @@ function history_excel_styles_xml(): string
         . '<xf numFmtId="165" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment vertical="center"/></xf>'
         . '<xf numFmtId="166" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"><alignment vertical="center"/></xf>'
         . '<xf numFmtId="166" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment vertical="center"/></xf>'
-        . '<xf numFmtId="0" fontId="5" fillId="4" borderId="0" xfId="0" applyFont="1" applyFill="1"><alignment vertical="center" indent="1"/></xf>'
-        . '<xf numFmtId="0" fontId="6" fillId="4" borderId="0" xfId="0" applyFont="1" applyFill="1"><alignment vertical="center" indent="1"/></xf>'
+        . '<xf numFmtId="0" fontId="5" fillId="4" borderId="0" xfId="0" applyFont="1" applyFill="1"><alignment vertical="center" indent="10"/></xf>'
+        . '<xf numFmtId="0" fontId="6" fillId="4" borderId="0" xfId="0" applyFont="1" applyFill="1"><alignment vertical="center" indent="10"/></xf>'
         . '<xf numFmtId="0" fontId="7" fillId="5" borderId="0" xfId="0" applyFont="1" applyFill="1"><alignment vertical="center" indent="1"/></xf>'
         . '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
         . '</styleSheet>';
@@ -353,7 +332,7 @@ function history_excel_create_workbook(array $records, string $logoPath): string
                 . 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
                 . '<xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>85000</xdr:colOff>'
                 . '<xdr:row>0</xdr:row><xdr:rowOff>25000</xdr:rowOff></xdr:from>'
-                . '<xdr:ext cx="552450" cy="552450"/>'
+                . '<xdr:ext cx="762000" cy="762000"/>'
                 . '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="1" name="Logo Tilik Padi"/>'
                 . '<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>'
                 . '<xdr:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
@@ -373,14 +352,26 @@ function history_excel_export(mysqli $connection): never
     try {
         $records = $connection->query(
             'SELECT detection.id_detection, detection.id_user, detection.image_path,
-                detection.nama_penyakit, detection.confidence, detection.tanggal_deteksi,
-                detection.infected_ratio_percent, user.nama AS user_name,
-                user.email AS user_email, severity.label_keparahan,
-                severity.deskripsi AS severity_description
+                detection.nama_penyakit, detection.tanggal_deteksi,
+                user.nama AS user_name, user.email AS user_email,
+                catalog.cause, catalog.prevention, catalog.recommendation,
+                COALESCE(disease_scan_counts.total_scans, 0) AS disease_scan_count
              FROM detection
+             LEFT JOIN (
+                SELECT nama_penyakit, COUNT(*) AS total_scans
+                FROM detection
+                GROUP BY nama_penyakit
+             ) AS disease_scan_counts
+                ON disease_scan_counts.nama_penyakit = detection.nama_penyakit
              LEFT JOIN `user` AS user ON user.id_user = detection.id_user
-             LEFT JOIN tingkat_keparahan AS severity ON severity.id_keparahan = detection.id_keparahan
-             ORDER BY detection.tanggal_deteksi DESC, detection.id_detection DESC
+             LEFT JOIN disease_catalog AS catalog
+                ON catalog.id = (
+                    SELECT MAX(catalog_match.id)
+                    FROM disease_catalog AS catalog_match
+                    WHERE catalog_match.disease_name COLLATE utf8mb4_unicode_ci
+                        = detection.nama_penyakit COLLATE utf8mb4_unicode_ci
+                )
+             ORDER BY disease_scan_count DESC, detection.tanggal_deteksi DESC, detection.id_detection DESC
              LIMIT 100'
         )->fetch_all(MYSQLI_ASSOC);
         $workbook = history_excel_create_workbook(

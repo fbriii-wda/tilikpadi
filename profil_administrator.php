@@ -36,15 +36,14 @@ $profileRole = $profileStatement->get_result()->fetch_column();
   <link rel="stylesheet" href="assets/libs/apexcharts/apexcharts.css">
   <link rel="stylesheet" href="assets/libs/flatpickr/flatpickr.min.css">
 
-  <link rel="stylesheet" href="assets/css/main.css?v=202611210112">
+  <link rel="stylesheet" href="assets/css/main.css?v=202612022050">
 </head>
 
 <body>
 
   <div class="sidebar-wrapper" id="sidebar">
     <a href="index.php" class="sidebar-brand">
-      <img src="assets/images/favicon.png" alt="Logo Tilik Padi" class="brand-logo-image">
-      <span>Admin Tilik Padi</span>
+      <img src="assets/images/newlogo.jpg" alt="Logo Tilik Padi" class="brand-logo-image">
     </a>
 
     <div class="flex-grow-1 overflow-y-auto">

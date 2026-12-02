@@ -24,15 +24,14 @@ $userEmail = escape_html((string) $_SESSION['user']['email']);
   <link rel="stylesheet" href="assets/libs/bootstrap/css/bootstrap.min.css">
   <link rel="stylesheet" href="assets/libs/bootstrap-icons/bootstrap-icons.css">
   <link rel="stylesheet" href="assets/libs/apexcharts/apexcharts.css">
-  <link rel="stylesheet" href="assets/css/main.css?v=202611210112">
+  <link rel="stylesheet" href="assets/css/main.css?v=202612022050">
 </head>
 
 <body>
 
   <div class="sidebar-wrapper" id="sidebar">
     <a href="index.php" class="sidebar-brand">
-      <img src="assets/images/favicon.png" alt="Logo Tilik Padi" class="brand-logo-image">
-      <span>Admin Tilik Padi</span>
+      <img src="assets/images/newlogo.jpg" alt="Logo Tilik Padi" class="brand-logo-image">
     </a>
 
     <div class="flex-grow-1 overflow-y-auto">
@@ -221,7 +220,7 @@ $userEmail = escape_html((string) $_SESSION['user']['email']);
             </div>
           </div>
 
-          <div class="col-md-7 d-flex flex-column" id="scan-history">
+          <div class="col-12 d-flex flex-column" id="scan-history">
             <div class="card h-100 flex-grow-1">
               <div class="card-header">
                 <h2 class="card-title">Riwayat Pemindaian Terbaru</h2>
@@ -232,18 +231,7 @@ $userEmail = escape_html((string) $_SESSION['user']['email']);
             </div>
           </div>
 
-          <div class="col-md-5 d-flex flex-column">
-            <div class="card h-100 flex-grow-1">
-              <div class="card-header">
-                <h2 class="card-title">Tingkat Keparahan Hasil Scan</h2>
-              </div>
-              <div class="progress-container" id="severity-summary" aria-live="polite">
-                <p class="text-muted-green mb-0">Memuat ringkasan tingkat keparahan...</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
+          
       </div>
     </div>
 

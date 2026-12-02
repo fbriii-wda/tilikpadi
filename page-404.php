@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="assets/libs/bootstrap/css/bootstrap.min.css">
     <link rel="stylesheet" href="assets/libs/bootstrap-icons/bootstrap-icons.css">
     
-    <link rel="stylesheet" href="assets/css/main.css?v=202611210112">
+    <link rel="stylesheet" href="assets/css/main.css?v=202612022050">
 </head>
 <body>
 
@@ -25,8 +25,7 @@
         <div class="login-card text-center">
             
             <a href="index.php" class="login-brand text-decoration-none">
-                <img src="assets/images/favicon.png" alt="Logo Tilik Padi" class="brand-logo-image">
-                <span>Tilik Padi</span>
+                <img src="assets/images/newlogo.jpg" alt="Logo Tilik Padi" class="brand-logo-image">
             </a>
             
             <div class="error-title-huge">
