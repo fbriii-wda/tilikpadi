@@ -17,21 +17,23 @@ PHP harus memiliki ekstensi `mysqli` aktif. Dashboard dan halaman komponen memin
 
 ### Statistik dashboard
 
-Jalankan migrasi [`database/migrations/20261022_add_last_login_at.sql`](./database/migrations/20261022_add_last_login_at.sql) satu kali pada database `tilikpadi` sebelum login atau registrasi berikutnya (misalnya lewat tab **SQL** di phpMyAdmin). Kartu total pendaftar dan pengguna aktif di dashboard menggunakan Firebase Authentication: total akun Auth dan jumlah yang terakhir login hari ini menurut zona waktu `Asia/Jakarta`. Daftar akun portal web pada Manajemen Pengguna tetap bersumber dari tabel MySQL `user`.
+Jalankan migrasi [`database/migrations/20261022_add_last_login_at.sql`](./database/migrations/20261022_add_last_login_at.sql) satu kali pada database `tilikpadi` sebelum login atau registrasi berikutnya (misalnya lewat tab **SQL** di phpMyAdmin). Untuk masa transisi, jumlah pendaftar aplikasi dan login hari ini pada dashboard memakai Firebase Authentication, sama seperti daftar **Pengguna Aplikasi** di Manajemen Pengguna. Grafik, riwayat, dan jenis penyakit tetap dihitung dari MySQL.
 
-Kartu jenis penyakit membaca nama unik dari Firestore `detections.nama_penyakit` dan memperbarui statistik otomatis setiap 60 detik. Koleksi belum perlu dibuat sekarang; nilainya 0 sampai ada dokumen deteksi. Untuk mengisi data nanti, setiap dokumen di koleksi `detections` harus memiliki field string `nama_penyakit`.
+Kartu jenis penyakit menghitung nama penyakit unik dari tabel MySQL `detection` dan diperbarui otomatis setiap 60 detik.
 
 Grafik aktivitas pemindaian, riwayat terbaru, dan distribusi tingkat keparahan memakai tabel `detection` dan `tingkat_keparahan` di MySQL. Grafik dapat difilter berdasarkan tahun melalui pemilih tanggal. Nilai ditampilkan dari data yang benar-benar tercatat; bila belum ada hasil scan, ringkasan akan kosong/bernilai 0 dan tidak menggunakan data contoh.
 
 Halaman `riwayat_pemantauan.php` menampilkan 100 hasil scan terbaru dari MySQL, termasuk waktu, pengguna, klasifikasi penyakit, skor confidence, dan label keparahan. Path citra pada `detection.image_path` dipakai untuk membuat URL bertanda tangan Firebase Storage. Jalankan migrasi [`database/migrations/20261022_add_infected_ratio_to_detection.sql`](./database/migrations/20261022_add_infected_ratio_to_detection.sql) agar tersedia kolom opsional `infected_ratio_percent`; nilainya tetap “belum tercatat” sampai proses aplikasi pemindai mengisinya. Set `FIREBASE_STORAGE_BUCKET` agar gambar dari Storage dapat ditampilkan.
 
-Dashboard web ini adalah portal administrasi dan analitik sesuai proposal. Pemindaian kamera/galeri, inferensi model CNN, rekomendasi perawatan, dan aplikasi mobile merupakan bagian dari sistem yang lebih luas dan tidak ditampilkan sebagai fitur aktif pada portal ini sebelum implementasinya terhubung.
+Dashboard web ini adalah portal administrasi dan analitik; pemindaian kamera dan inferensi model berjalan di aplikasi Flutter. Hasil scan baru dikirim ke MySQL melalui API setelah UID Firebase pengguna ditautkan ke akun MySQL. Panduan penyakit pada aplikasi Flutter tetap tersedia lokal dan dapat disalin sebagai data awal katalog admin.
 
 ### Katalog edukasi penyakit
 
 Kategori keparahan tidak digunakan pada katalog penyakit dan sudah dihapus dari formulir serta tabelnya. Untuk database lama, jalankan [`database/migrations/20261202_remove_severity_from_disease_catalog.sql`](./database/migrations/20261202_remove_severity_from_disease_catalog.sql). Kategori keparahan pada data pemindaian tetap digunakan secara terpisah.
 
-Halaman `management_penyakit.php` menyediakan CRUD katalog penyakit. Nama penyakit, penyebab, kategori keparahan, dan rekomendasi disimpan pada tabel MySQL `disease_catalog`. Jalankan migrasi [`database/migrations/20261022_create_disease_catalog.sql`](./database/migrations/20261022_create_disease_catalog.sql) pada database `tilikpadi` melalui phpMyAdmin. Jika tabel katalog sudah dibuat sebelumnya, jalankan juga [`database/migrations/20261121_make_disease_catalog_ratio_optional.sql`](./database/migrations/20261121_make_disease_catalog_ratio_optional.sql); migrasi ini mempertahankan data rasio lama tetapi mengizinkan katalog disimpan tanpa rasio.
+Halaman `management_penyakit.php` menyediakan CRUD katalog penyakit. Nama penyakit, penyebab, pencegahan, rekomendasi, dan path gambar disimpan pada tabel MySQL `disease_catalog`. Jalankan migrasi [`database/migrations/20261022_create_disease_catalog.sql`](./database/migrations/20261022_create_disease_catalog.sql) pada database `tilikpadi` melalui phpMyAdmin. Jika tabel katalog sudah dibuat sebelumnya, jalankan juga [`database/migrations/20261121_make_disease_catalog_ratio_optional.sql`](./database/migrations/20261121_make_disease_catalog_ratio_optional.sql); migrasi ini mempertahankan data rasio lama tetapi mengizinkan katalog disimpan tanpa rasio.
+
+Untuk mengisi katalog awal dari panduan Flutter, jalankan [`database/migrations/20261213_seed_flutter_disease_catalog.sql`](./database/migrations/20261213_seed_flutter_disease_catalog.sql) satu kali. Seed menambahkan lima panduan penyakit dan melewati nama yang sudah ada. Dua gambar Flutter perlu disalin ke `uploads/disease_catalog/` dengan nama `b29ab449e3c357800928165a7448c165.jpg` dan `f78d867e09ce7d60811f6ad76029cc92.jpg`; gambar lain memang belum tersedia pada aset Flutter. Jika menyiapkan komputer lain, salin folder `uploads/disease_catalog/` juga.
 
 Gambar JPG, PNG, atau WEBP (maksimal 5 MB) disimpan secara lokal di `uploads/disease_catalog/`, sedangkan lokasi gambar disimpan di MySQL. Folder ini berada di server Laragon dan tidak disertakan dalam Git; salin folder tersebut secara terpisah jika memindahkan aplikasi atau basis datanya. Perubahan penyimpanan lokal ini hanya berlaku untuk gambar katalog penyakit. Gambar pemindaian pada riwayat tetap memakai Firebase Storage dan memerlukan `FIREBASE_STORAGE_BUCKET`.
 
@@ -52,21 +54,33 @@ Halaman ini khusus Administrator. Jika akun pertama dibuat melalui registrasi um
 
 Pastikan ekstensi PHP `openssl` dan `sodium` aktif, database Firestore sudah dibuat, akun layanan memiliki izin baca Firestore, dan dependensi Composer sudah terpasang (`composer install`). Buka `http://localhost/Tilik_Padi/firebase_connect.php` untuk menguji koneksi baca ke Firestore melalui REST API. Pesan sukses hanya ditampilkan setelah permintaan Firestore berhasil.
 
-### API deteksi untuk aplikasi Flutter
+### API aplikasi dan sinkronisasi deteksi
 
-`api/detections.php` menerima `POST` untuk menyimpan hasil deteksi dan `GET` untuk membaca riwayat milik pengguna yang terautentikasi. Setiap permintaan harus membawa Firebase ID token yang masih valid pada header `Authorization: Bearer <ID_TOKEN>`. API memverifikasi token terhadap project service account, lalu menggunakan UID token untuk menemukan akun MySQL; akun tidak dicocokkan otomatis hanya berdasarkan email.
+Flutter memakai Firebase Authentication dan Firestore untuk login serta riwayat lokal pengguna; dashboard dan riwayat admin memakai MySQL. Endpoint `api/detections.php` memverifikasi Firebase ID token, lalu menghubungkan akun dengan aman: email Firebase harus terverifikasi; akun MySQL Petani dengan email yang sama akan ditautkan otomatis, atau akun Petani baru dibuat jika belum ada. Akun non-Petani seperti Administrator tidak pernah ditautkan otomatis. API token MySQL lama juga tetap didukung.
 
-Jalankan migrasi [`database/migrations/20261022_add_firebase_uid_to_user.sql`](./database/migrations/20261022_add_firebase_uid_to_user.sql) satu kali pada database `tilikpadi`. Administrator kemudian harus menautkan UID Firebase ke akun MySQL yang benar secara eksplisit, misalnya:
+Jalankan [`database/migrations/20261213_sync_flutter_history_to_detection.sql`](./database/migrations/20261213_sync_flutter_history_to_detection.sql) satu kali agar tabel deteksi dapat menyimpan confidence yang tidak tersedia pada sebagian riwayat lama dan ID sumber untuk mencegah duplikasi impor. Saat Flutter membuka riwayat Firestore, scan baru maupun lama dikirim ke MySQL; scan lama yang belum menyimpan confidence tetap ditampilkan sebagai “Belum tercatat”, bukan diberi angka palsu. Sinkronisasi diulang saat aplikasi dibuka/dilanjutkan dan aman terhadap duplikasi. Hasil baru menyimpan penyakit dengan confidence tertinggi dari setiap scan. Kegagalan sinkronisasi ditampilkan di aplikasi; hasil sumber tetap ada di Firestore untuk dicoba kembali.
 
-```sql
-UPDATE `user`
-SET `firebase_uid` = 'UID_FIREBASE_PENGGUNA'
-WHERE `id_user` = ID_USER_YANG_SESUAI;
+Perubahan aturan Firestore agar riwayat Flutter dapat menyimpan confidence sudah dipublikasikan ke Firebase project `tilikpadi`. File sumbernya adalah `firestore.rules` di folder proyek Flutter. Untuk memublikasikan perubahan aturan berikutnya, dari folder Flutter jalankan:
+
+```powershell
+firebase deploy --only firestore:rules --project tilikpadi
 ```
 
-UID dapat dilihat di Firebase Console pada Authentication → Users. Kolom tersebut unik sehingga satu UID hanya dapat ditautkan ke satu akun web. Jangan menautkan akun berdasarkan email tanpa memverifikasi pemiliknya.
+Katalog edukasi Flutter membaca `api/disease-catalog.php`, yang memakai MySQL sebagai sumber utama, dan memakai panduan lokal bila API belum dapat dijangkau. Perubahan katalog di web muncul saat Flutter dibuka/dilanjutkan kembali.
 
-Contoh body `POST` (confidence berupa angka 0–1; `image_path` opsional dan, bila disertakan, harus menunjuk objek Firebase Storage yang dapat dibaca web):
+Alamat default `http://10.0.2.2/Tilik_Padi/api` hanya untuk Android Emulator saat debug. Untuk ponsel fisik di jaringan Wi-Fi yang sama, build ulang dengan alamat IP laptop, contohnya:
+
+```powershell
+flutter build apk --debug --dart-define=TILIKPADI_API_BASE_URL=http://192.168.1.10/Tilik_Padi/api
+```
+
+Pastikan Apache/MySQL aktif dan Windows Firewall mengizinkan koneksi perangkat ke Apache. Android debug mengizinkan HTTP lokal; build rilis harus memakai API HTTPS.
+
+Foto scan lama saat ini berada di penyimpanan lokal perangkat, tidak di Firestore, sehingga tidak dapat dipindahkan ke admin. Sinkronisasi scan baru mengirim metadata hasil deteksi; untuk menampilkan foto, diperlukan upload tambahan ke Firebase Storage dan konfigurasi `FIREBASE_STORAGE_BUCKET` di web.
+
+`api/auth.php` juga menyediakan registrasi/login email-kata sandi MySQL dan token API 30 hari untuk klien non-Firebase. Jalankan [`database/migrations/20261210_create_api_tokens.sql`](./database/migrations/20261210_create_api_tokens.sql) bila fitur token tersebut digunakan; token mentah tidak disimpan di server.
+
+Contoh body `POST` (confidence berupa angka 0–1; riwayat lama boleh memakai `null` bila mengirim `source_ref` stabil; `image_path` opsional):
 
 ```json
 {
@@ -78,4 +92,4 @@ Contoh body `POST` (confidence berupa angka 0–1; `image_path` opsional dan, bi
 }
 ```
 
-`severity` opsional dan harus sama dengan label pada tabel `tingkat_keparahan`. `infected_ratio_percent` opsional serta harus berada pada rentang 0–100. Riwayat dapat dibaca dengan `GET /Tilik_Padi/api/detections.php?limit=20&offset=0`; batas `limit` adalah 100. Flutter mengambil token dengan `FirebaseAuth.instance.currentUser?.getIdToken()`, lalu mengirimkannya sebagai bearer token. Saat uji dari Android Emulator, gunakan host `10.0.2.2` untuk mengakses Laragon pada laptop, misalnya `http://10.0.2.2/Tilik_Padi/api/detections.php`. Ponsel fisik perlu menggunakan alamat IP lokal laptop dan berada di jaringan yang sama. Untuk akses di luar jaringan lokal, pasang web/API pada server HTTPS.
+`severity` opsional dan harus sama dengan label pada tabel `tingkat_keparahan`. `infected_ratio_percent` opsional serta harus berada pada rentang 0–100. Riwayat dapat dibaca dengan `GET /Tilik_Padi/api/detections.php?limit=20&offset=0`; batas `limit` adalah 100.

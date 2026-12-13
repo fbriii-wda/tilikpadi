@@ -24,7 +24,7 @@ $userEmail = escape_html((string) $_SESSION['user']['email']);
   <link rel="stylesheet" href="assets/libs/bootstrap/css/bootstrap.min.css">
   <link rel="stylesheet" href="assets/libs/bootstrap-icons/bootstrap-icons.css">
   <link rel="stylesheet" href="assets/libs/apexcharts/apexcharts.css">
-  <link rel="stylesheet" href="assets/css/main.css?v=202612022050">
+  <link rel="stylesheet" href="assets/css/main.css?v=202612092101">
 </head>
 
 <body>
@@ -161,9 +161,8 @@ $userEmail = escape_html((string) $_SESSION['user']['email']);
                 <i class="bi bi-person-plus text-success" aria-hidden="true"></i>
               </div>
               <div class="stat-value" data-stat-value="registeredUsers" aria-live="polite">Memuat...</div>
-              <div class="trend-badge trend-up" data-stat-note="registeredUsers">
-                <i class="bi bi-people"></i>
-                <span>Firebase Authentication · diperbarui tiap 60 detik</span>
+              <div class="trend-badge trend-up d-none" data-stat-note="registeredUsers">
+                <span></span>
               </div>
             </div>
           </div>
@@ -171,13 +170,12 @@ $userEmail = escape_html((string) $_SESSION['user']['email']);
           <div class="col-md-4">
             <div class="card card-stat">
               <div class="card-header">
-                <span class="stat-label">Total Pengguna Aktif</span>
+                <span class="stat-label">Login Aplikasi Hari Ini</span>
                 <i class="bi bi-person-check text-success" aria-hidden="true"></i>
               </div>
               <div class="stat-value" data-stat-value="activeUsers" aria-live="polite">Memuat...</div>
-              <div class="trend-badge trend-up" data-stat-note="activeUsers">
-                <i class="bi bi-clock-history"></i>
-                <span>Login Firebase hari ini · diperbarui tiap 60 detik</span>
+              <div class="trend-badge trend-up d-none" data-stat-note="activeUsers">
+                <span></span>
               </div>
             </div>
           </div>
@@ -189,9 +187,8 @@ $userEmail = escape_html((string) $_SESSION['user']['email']);
                 <i class="bi bi-bug text-success" aria-hidden="true"></i>
               </div>
               <div class="stat-value" data-stat-value="diseaseTypes" aria-live="polite">Memuat...</div>
-              <div class="trend-badge trend-up" data-stat-note="diseaseTypes">
-                <i class="bi bi-cloud-check"></i>
-                <span>Firebase · diperbarui tiap 60 detik</span>
+              <div class="trend-badge trend-up d-none" data-stat-note="diseaseTypes">
+                <span></span>
               </div>
             </div>
           </div>

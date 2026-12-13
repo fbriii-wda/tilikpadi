@@ -78,7 +78,7 @@ try {
   <link rel="stylesheet" href="assets/libs/apexcharts/apexcharts.css">
   <link rel="stylesheet" href="assets/libs/flatpickr/flatpickr.min.css">
 
-  <link rel="stylesheet" href="assets/css/main.css?v=202612022050">
+  <link rel="stylesheet" href="assets/css/main.css?v=202612092101">
 </head>
 
 <body>
@@ -248,7 +248,14 @@ try {
                       <strong><?= escape_html((string) $historyRecord['nama_penyakit']) ?></strong>
                       <div class="small text-muted mt-1">Dipindai <?= (int) $historyRecord['disease_scan_count'] ?> kali</div>
                     </td>
-                    <td><?= escape_html(number_format((float) $historyRecord['confidence'], 4, ',', '.')) ?><div class="small text-muted">skor model</div></td>
+                    <td>
+                      <?php if ($historyRecord['confidence'] === null): ?>
+                        <span class="text-muted">Belum tercatat</span>
+                      <?php else: ?>
+                        <?= escape_html(number_format((float) $historyRecord['confidence'], 4, ',', '.')) ?>
+                        <div class="small text-muted">skor model</div>
+                      <?php endif; ?>
+                    </td>
                     <td>
                       <?php if (is_string($historyRecord['label_keparahan'])): ?>
                         <span class="badge text-bg-<?= $historyRecord['label_keparahan'] === 'Parah' ? 'danger' : ($historyRecord['label_keparahan'] === 'Sedang' ? 'warning' : 'success') ?>"><?= escape_html((string) $historyRecord['label_keparahan']) ?></span>

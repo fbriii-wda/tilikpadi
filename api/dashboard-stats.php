@@ -98,11 +98,11 @@ try {
     try {
         require_once __DIR__ . '/../includes/firebase.php';
 
-        $firebaseUsers = firebase_auth_list_users();
-        $registeredUsers = count($firebaseUsers);
+        $applicationUsers = firebase_auth_list_users();
+        $registeredUsers = count($applicationUsers);
         $activeUsers = 0;
-        foreach ($firebaseUsers as $firebaseUser) {
-            $lastLoginAt = $firebaseUser['last_login_at'];
+        foreach ($applicationUsers as $applicationUser) {
+            $lastLoginAt = $applicationUser['last_login_at'];
             if (
                 $lastLoginAt instanceof DateTimeImmutable
                 && $lastLoginAt->setTimezone($timezone) >= $today
@@ -124,29 +124,17 @@ try {
         'monthlyScans' => array_values($monthlyScans),
         'severityDistribution' => $severityDistribution,
         'recentDetections' => $recentDetections,
-        'diseaseTypes' => null,
+        'diseaseTypes' => 0,
         'updatedAt' => (new DateTimeImmutable('now', $timezone))->format(DATE_ATOM),
         'errors' => $userStatsError === null ? [] : ['users' => $userStatsError],
     ];
 
-    try {
-        require_once __DIR__ . '/../includes/firebase.php';
-
-        $diseaseNames = [];
-        foreach (firebase_firestore_collection_documents('detections') as $document) {
-            $name = $document['fields']['nama_penyakit']['stringValue'] ?? null;
-
-            if (is_string($name) && trim($name) !== '') {
-                $normalizedName = mb_strtolower(trim($name), 'UTF-8');
-                $diseaseNames[$normalizedName] = true;
-            }
-        }
-
-        $response['diseaseTypes'] = count($diseaseNames);
-    } catch (Throwable $exception) {
-        error_log('Dashboard Firebase disease stats failed: ' . $exception->getMessage());
-        $response['errors']['diseaseTypes'] = 'Data penyakit Firebase gagal dimuat.';
-    }
+    $diseaseTypes = database()->query(
+        "SELECT COUNT(DISTINCT LOWER(TRIM(nama_penyakit)))
+         FROM detection
+         WHERE TRIM(nama_penyakit) <> ''"
+    )->fetch_row()[0];
+    $response['diseaseTypes'] = (int) $diseaseTypes;
 
     echo json_encode($response, JSON_THROW_ON_ERROR);
 } catch (Throwable $exception) {

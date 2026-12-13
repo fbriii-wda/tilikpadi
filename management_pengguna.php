@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/includes/auth.php';
 require_login();
 require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/includes/api_auth.php';
 require_once __DIR__ . '/includes/firebase.php';
 
 $authorization = database()->prepare(
@@ -98,6 +99,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new InvalidArgumentException('Administrator terakhir tidak dapat dihapus.');
                 }
             }
+
+            api_auth_revoke_user_tokens($connection, $targetId);
 
             $delete = $connection->prepare('DELETE FROM `user` WHERE id_user = ?');
             $delete->bind_param('i', $targetId);
@@ -208,6 +211,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $update->bind_param('sssii', $userForm['nama'], $userForm['email'], $passwordHash, $roleId, $userId);
             }
             $update->execute();
+            if ($password !== '') {
+                api_auth_revoke_user_tokens($connection, $userId);
+            }
             $successMessage = 'Data pengguna berhasil diperbarui.';
         }
 
@@ -323,7 +329,7 @@ foreach ($userRecords as $userRecord) {
   <link rel="stylesheet" href="assets/libs/apexcharts/apexcharts.css">
   <link rel="stylesheet" href="assets/libs/flatpickr/flatpickr.min.css">
 
-  <link rel="stylesheet" href="assets/css/main.css?v=202612022050">
+  <link rel="stylesheet" href="assets/css/main.css?v=202612092101">
 </head>
 
 <body>

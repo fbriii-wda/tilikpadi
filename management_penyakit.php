@@ -300,7 +300,7 @@ try {
   <link rel="stylesheet" href="assets/libs/apexcharts/apexcharts.css">
   <link rel="stylesheet" href="assets/libs/flatpickr/flatpickr.min.css">
 
-  <link rel="stylesheet" href="assets/css/main.css?v=202612022050">
+  <link rel="stylesheet" href="assets/css/main.css?v=202612092101">
 </head>
 
 <body>

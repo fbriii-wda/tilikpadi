@@ -157,15 +157,6 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     const statValues = document.querySelectorAll('[data-stat-value]');
-    const diseaseStatNote = document.querySelector('[data-stat-note="diseaseTypes"]');
-    const userStatsNotes = document.querySelectorAll(
-        '[data-stat-note="registeredUsers"], [data-stat-note="activeUsers"]'
-    );
-    const userStatsNoteDefaults = new Map(
-        Array.from(userStatsNotes).map(function (note) {
-            return [note.dataset.statNote, note.querySelector('span')?.textContent || ''];
-        })
-    );
     const numberFormatter = new Intl.NumberFormat('id-ID');
     const scanTotal = document.querySelector('[data-scan-total]');
     const scanYearLabel = document.querySelector('[data-scan-year-label]');
@@ -173,16 +164,19 @@ document.addEventListener('DOMContentLoaded', function () {
     const severitySummary = document.querySelector('#severity-summary');
     const severityChartLegend = document.querySelector('#severity-chart-legend');
 
-    const setStatValue = function (key, value, note) {
+    const setStatValue = function (key, value) {
         const element = document.querySelector(`[data-stat-value="${key}"]`);
         if (element) {
             element.textContent = value;
         }
-        if (key === 'diseaseTypes' && diseaseStatNote && note) {
-            const noteText = diseaseStatNote.querySelector('span');
-            if (noteText) {
-                noteText.textContent = note;
-            }
+    };
+
+    const setStatNote = function (key, message) {
+        const note = document.querySelector(`[data-stat-note="${key}"]`);
+        const noteText = note?.querySelector('span');
+        if (note && noteText) {
+            noteText.textContent = message;
+            note.classList.toggle('d-none', !message);
         }
     };
 
@@ -326,33 +320,19 @@ document.addEventListener('DOMContentLoaded', function () {
             ['registeredUsers', 'activeUsers'].forEach(function (key) {
                 if (Number.isSafeInteger(stats[key]) && stats[key] >= 0) {
                     setStatValue(key, numberFormatter.format(stats[key]));
-                    const note = document.querySelector(`[data-stat-note="${key}"]`);
-                    const noteText = note?.querySelector('span');
-                    if (noteText) {
-                        noteText.textContent = userStatsNoteDefaults.get(key) || '';
-                    }
+                    setStatNote(key, '');
                 } else {
                     setStatValue(key, 'Tidak tersedia');
-                    const note = document.querySelector(`[data-stat-note="${key}"]`);
-                    const noteText = note?.querySelector('span');
-                    if (noteText) {
-                        noteText.textContent = stats.errors?.users || 'Data Firebase Authentication gagal dimuat';
-                    }
+                    setStatNote(key, stats.errors?.users || 'Data pengguna gagal dimuat.');
                 }
             });
 
             if (Number.isSafeInteger(stats.diseaseTypes) && stats.diseaseTypes >= 0) {
-                setStatValue(
-                    'diseaseTypes',
-                    numberFormatter.format(stats.diseaseTypes),
-                    'Firebase · diperbarui tiap 60 detik'
-                );
+                setStatValue('diseaseTypes', numberFormatter.format(stats.diseaseTypes));
+                setStatNote('diseaseTypes', '');
             } else {
-                setStatValue(
-                    'diseaseTypes',
-                    'Tidak tersedia',
-                    stats.errors?.diseaseTypes || 'Data Firebase gagal dimuat'
-                );
+                setStatValue('diseaseTypes', 'Tidak tersedia');
+                setStatNote('diseaseTypes', stats.errors?.diseaseTypes || 'Data penyakit gagal dimuat.');
             }
 
             if (scanTotal) {
@@ -385,12 +365,9 @@ document.addEventListener('DOMContentLoaded', function () {
             statValues.forEach(function (element) {
                 element.textContent = 'Tidak tersedia';
             });
-            if (diseaseStatNote) {
-                const noteText = diseaseStatNote.querySelector('span');
-                if (noteText) {
-                    noteText.textContent = 'Gagal memuat data statistik';
-                }
-            }
+            ['registeredUsers', 'activeUsers', 'diseaseTypes'].forEach(function (key) {
+                setStatNote(key, 'Gagal memuat data statistik.');
+            });
             if (recentDetections) {
                 recentDetections.textContent = 'Riwayat pemindaian gagal dimuat.';
             }

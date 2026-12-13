@@ -2,12 +2,7 @@
 
 declare(strict_types=1);
 
-use Kreait\Firebase\Factory;
-use Kreait\Firebase\Exception\Auth\FailedToVerifyToken;
-use Kreait\Firebase\Exception\Auth\RevokedIdToken;
-
-require_once __DIR__ . '/../vendor/autoload.php';
-require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../includes/api_auth.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate');
@@ -17,68 +12,6 @@ function detections_api_respond(int $status, array $body): never
     http_response_code($status);
     echo json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
     exit;
-}
-
-function detections_api_firebase_auth(): \Kreait\Firebase\Contract\Auth
-{
-    $credentialsPath = getenv('FIREBASE_CREDENTIALS') ?: __DIR__ . '/../config/firebase_key.json';
-    if (!is_file($credentialsPath) || !is_readable($credentialsPath)) {
-        throw new RuntimeException('Kredensial Firebase tidak ditemukan atau tidak dapat dibaca.');
-    }
-
-    $serviceAccount = json_decode(
-        (string) file_get_contents($credentialsPath),
-        true,
-        512,
-        JSON_THROW_ON_ERROR
-    );
-    if (!is_array($serviceAccount) || empty($serviceAccount['project_id'])) {
-        throw new RuntimeException('Kredensial Firebase tidak memiliki project_id yang valid.');
-    }
-
-    return (new Factory())
-        ->withServiceAccount($serviceAccount)
-        ->createAuth();
-}
-
-function detections_api_firebase_uid(): string
-{
-    $authorization = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
-    if (!is_string($authorization) || preg_match('/^Bearer\s+(\S+)$/i', trim($authorization), $matches) !== 1) {
-        header('WWW-Authenticate: Bearer');
-        detections_api_respond(401, ['error' => 'Firebase ID token wajib dikirim pada header Authorization: Bearer.']);
-    }
-
-    try {
-        $token = detections_api_firebase_auth()->verifyIdToken($matches[1], true);
-    } catch (FailedToVerifyToken | RevokedIdToken $exception) {
-        header('WWW-Authenticate: Bearer');
-        detections_api_respond(401, ['error' => 'Firebase ID token tidak valid atau telah dicabut.']);
-    } catch (Throwable $exception) {
-        error_log('Detection API Firebase token verification failed: ' . $exception->getMessage());
-        detections_api_respond(503, ['error' => 'Verifikasi Firebase sedang tidak tersedia.']);
-    }
-
-    $uid = $token->claims()->get('sub');
-    if (!is_string($uid) || $uid === '') {
-        detections_api_respond(401, ['error' => 'Firebase ID token tidak memiliki UID yang valid.']);
-    }
-
-    return $uid;
-}
-
-function detections_api_mysql_user_id(mysqli $connection, string $firebaseUid): int
-{
-    $statement = $connection->prepare('SELECT id_user FROM `user` WHERE firebase_uid = ? LIMIT 1');
-    $statement->bind_param('s', $firebaseUid);
-    $statement->execute();
-    $user = $statement->get_result()->fetch_assoc();
-
-    if (!is_array($user)) {
-        detections_api_respond(403, ['error' => 'Akun Firebase belum ditautkan ke akun pengguna web.']);
-    }
-
-    return (int) $user['id_user'];
 }
 
 function detections_api_integer_parameter(string $name, int $default, int $minimum, int $maximum): int
@@ -101,11 +34,10 @@ if (!in_array($method, ['GET', 'POST'], true)) {
     detections_api_respond(405, ['error' => 'Metode HTTP tidak didukung.']);
 }
 
-$firebaseUid = detections_api_firebase_uid();
-
 try {
     $connection = database();
-    $userId = detections_api_mysql_user_id($connection, $firebaseUid);
+    $currentUser = api_auth_require_detection_user($connection);
+    $userId = $currentUser['id_user'];
 
     if ($method === 'GET') {
         $limit = detections_api_integer_parameter('limit', 20, 1, 100);
@@ -124,7 +56,9 @@ try {
 
         foreach ($records as &$record) {
             $record['id_detection'] = (int) $record['id_detection'];
-            $record['confidence'] = (float) $record['confidence'];
+            $record['confidence'] = $record['confidence'] === null
+                ? null
+                : (float) $record['confidence'];
             $record['id_keparahan'] = $record['id_keparahan'] === null
                 ? null
                 : (int) $record['id_keparahan'];
@@ -160,7 +94,15 @@ try {
         detections_api_respond(400, ['error' => 'Body permintaan harus berupa objek JSON.']);
     }
 
-    $allowedFields = ['nama_penyakit', 'confidence', 'severity', 'infected_ratio_percent', 'image_path'];
+    $allowedFields = [
+        'nama_penyakit',
+        'confidence',
+        'severity',
+        'infected_ratio_percent',
+        'image_path',
+        'source_ref',
+        'tanggal_deteksi',
+    ];
     if (array_diff(array_keys($payload), $allowedFields) !== []) {
         detections_api_respond(400, ['error' => 'Body memuat field yang tidak didukung.']);
     }
@@ -172,10 +114,33 @@ try {
     $diseaseName = trim($diseaseName);
 
     $confidence = $payload['confidence'] ?? null;
-    if ((!is_int($confidence) && !is_float($confidence)) || !is_finite((float) $confidence) || $confidence < 0 || $confidence > 1) {
-        detections_api_respond(422, ['error' => 'confidence wajib berupa angka antara 0 dan 1.']);
+    if ($confidence !== null) {
+        if (
+            (!is_int($confidence) && !is_float($confidence))
+            || !is_finite((float) $confidence)
+            || $confidence < 0
+            || $confidence > 1
+        ) {
+            detections_api_respond(422, ['error' => 'confidence harus berupa angka antara 0 dan 1 atau null untuk data lama yang belum memilikinya.']);
+        }
+        $confidence = (float) $confidence;
     }
-    $confidence = (float) $confidence;
+
+    $sourceRef = $payload['source_ref'] ?? null;
+    if (
+        $sourceRef !== null
+        && (
+            !is_string($sourceRef)
+            || trim($sourceRef) === ''
+            || strlen($sourceRef) > 160
+            || preg_match('/[\x00-\x1F\x7F]/', $sourceRef) === 1
+        )
+    ) {
+        detections_api_respond(422, ['error' => 'source_ref harus berupa ID sumber maksimal 160 byte tanpa karakter kontrol.']);
+    }
+    if ($confidence === null && $sourceRef === null) {
+        detections_api_respond(422, ['error' => 'confidence hanya boleh null untuk data lama dengan source_ref yang stabil.']);
+    }
 
     $infectedRatio = $payload['infected_ratio_percent'] ?? null;
     if ($infectedRatio !== null) {
@@ -193,6 +158,26 @@ try {
     $imagePath = $payload['image_path'] ?? '';
     if (!is_string($imagePath) || strlen($imagePath) > 255 || preg_match('/[\x00-\x1F\x7F]/', $imagePath) === 1) {
         detections_api_respond(422, ['error' => 'image_path harus berupa path citra maksimal 255 byte tanpa karakter kontrol.']);
+    }
+
+    $scannedAt = $payload['tanggal_deteksi'] ?? null;
+    if ($scannedAt === null) {
+        $scannedAt = (new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')))
+            ->format('Y-m-d H:i:s');
+    } elseif (
+        !is_string($scannedAt)
+        || strlen($scannedAt) > 40
+        || preg_match('/[\x00-\x1F\x7F]/', $scannedAt) === 1
+    ) {
+        detections_api_respond(422, ['error' => 'tanggal_deteksi harus berupa tanggal ISO-8601 yang valid.']);
+    } else {
+        try {
+            $scannedAt = (new DateTimeImmutable($scannedAt))
+                ->setTimezone(new DateTimeZone('Asia/Jakarta'))
+                ->format('Y-m-d H:i:s');
+        } catch (Throwable) {
+            detections_api_respond(422, ['error' => 'tanggal_deteksi harus berupa tanggal ISO-8601 yang valid.']);
+        }
     }
 
     $severityId = null;
@@ -217,10 +202,22 @@ try {
 
     $insert = $connection->prepare(
         'INSERT INTO detection
-            (id_user, image_path, nama_penyakit, confidence, id_keparahan, infected_ratio_percent)
-         VALUES (?, ?, ?, ?, ?, ?)'
+            (id_user, image_path, source_ref, nama_penyakit, confidence,
+             id_keparahan, infected_ratio_percent, tanggal_deteksi)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE id_detection = LAST_INSERT_ID(id_detection)'
     );
-    $insert->bind_param('issdid', $userId, $imagePath, $diseaseName, $confidence, $severityId, $infectedRatio);
+    $insert->bind_param(
+        'isssdids',
+        $userId,
+        $imagePath,
+        $sourceRef,
+        $diseaseName,
+        $confidence,
+        $severityId,
+        $infectedRatio,
+        $scannedAt
+    );
     $insert->execute();
 
     detections_api_respond(201, [

@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="assets/libs/bootstrap/css/bootstrap.min.css">
     <link rel="stylesheet" href="assets/libs/bootstrap-icons/bootstrap-icons.css">
     
-    <link rel="stylesheet" href="assets/css/main.css?v=202612022050">
+    <link rel="stylesheet" href="assets/css/main.css?v=202612092101">
 </head>
 <body>
 
