@@ -3,8 +3,8 @@
 declare(strict_types=1);
 
 use Kreait\Firebase\Exception\Auth\FailedToVerifyToken;
-use Kreait\Firebase\Exception\Auth\RevokedIdToken;
 use Kreait\Firebase\Factory;
+use Symfony\Component\Cache\Adapter\FilesystemAdapter;
 
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../vendor/autoload.php';
@@ -133,11 +133,16 @@ function api_auth_require_detection_user(mysqli $connection): array
 
         $auth = (new Factory())
             ->withServiceAccount($serviceAccount)
+            ->withVerifierCache(new FilesystemAdapter(
+                'tilikpadi_firebase_verifier',
+                0,
+                sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'tilikpadi-firebase-cache'
+            ))
             ->createAuth();
-        $verifiedToken = $auth->verifyIdToken($token, true);
-    } catch (FailedToVerifyToken | RevokedIdToken) {
+        $verifiedToken = $auth->verifyIdToken($token);
+    } catch (FailedToVerifyToken) {
         header('WWW-Authenticate: Bearer');
-        api_auth_respond(401, ['error' => 'Firebase ID token tidak valid atau telah dicabut.']);
+        api_auth_respond(401, ['error' => 'Firebase ID token tidak valid atau telah kedaluwarsa.']);
     } catch (Throwable $exception) {
         error_log('Detection API Firebase token verification failed: ' . $exception->getMessage());
         api_auth_respond(503, ['error' => 'Verifikasi Firebase sedang tidak tersedia.']);
