@@ -63,7 +63,7 @@ Foto lama yang sudah tidak tersedia pada perangkat tidak dapat dipulihkan: baris
 URL API publik masih diperlukan untuk katalog penyakit. Untuk APK publik, atur `TILIKPADI_API_BASE_URL` ke URL API hosting yang memakai HTTPS, misalnya:
 
 ```powershell
-flutter build apk --release --dart-define=TILIKPADI_API_BASE_URL=https://domain-anda.example/Tilik_Padi/api
+flutter build apk --release --dart-define=TILIKPADI_API_BASE_URL=https://tilikpadi.web.id/api
 ```
 
 Foto lama akan diunggah ulang otomatis dari aplikasi saat file lokalnya masih tersedia. Foto yang sudah hilang dari perangkat tidak dapat dipulihkan.

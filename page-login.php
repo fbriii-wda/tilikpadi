@@ -64,7 +64,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $error = 'Email atau kata sandi salah.';
             } else {
                 error_log('Firebase administrator login failed: ' . $exception->getMessage());
-                $error = 'Login Firebase gagal. Periksa konfigurasi Firebase Authentication.';
+                $error = firebase_auth_setup_error_message($exception)
+                    ?? 'Login Firebase gagal. Periksa error log PHP hosting untuk detail.';
             }
         }
     }

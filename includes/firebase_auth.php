@@ -44,6 +44,33 @@ function firebase_auth_api_key(): string
     return trim($apiKey);
 }
 
+function firebase_auth_setup_error_message(Throwable $exception): ?string
+{
+    $message = $exception->getMessage();
+    if (str_contains($message, 'FIREBASE_WEB_API_KEY')) {
+        return 'Kunci Web API Firebase belum tersedia pada konfigurasi server hosting.';
+    }
+    if (
+        str_contains($message, 'Kredensial Firebase')
+        || str_contains($message, 'project_id yang valid')
+        || str_contains($message, 'Token akses Firebase')
+    ) {
+        return 'Kredensial service account Firebase di hosting tidak ditemukan atau tidak valid.';
+    }
+    if (
+        str_contains($message, 'API_KEY_INVALID')
+        || str_contains($message, 'API_KEY_HTTP_REFERRER_BLOCKED')
+        || str_contains($message, 'API_KEY_SERVICE_BLOCKED')
+    ) {
+        return 'Kunci Web API ditolak. Pastikan kunci berasal dari proyek Firebase yang benar dan Identity Toolkit API diizinkan.';
+    }
+    if (str_contains($message, 'OPERATION_NOT_ALLOWED')) {
+        return 'Metode Email/Password belum diaktifkan di Firebase Authentication.';
+    }
+
+    return null;
+}
+
 function firebase_auth_identity_toolkit(string $action, array $payload): array
 {
     if (!in_array($action, ['signUp', 'signInWithPassword', 'update', 'sendOobCode'], true)) {

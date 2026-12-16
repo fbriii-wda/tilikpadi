@@ -60,7 +60,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $error = 'Alamat email tersebut sudah terdaftar.';
             } else {
                 error_log('Firebase registration failed: ' . $exception->getMessage());
-                $error = 'Registrasi Firebase gagal. Periksa konfigurasi Firebase Authentication.';
+                $error = firebase_auth_setup_error_message($exception)
+                    ?? 'Registrasi Firebase gagal. Periksa error log PHP hosting untuk detail.';
             }
         }
     }
