@@ -68,6 +68,12 @@ $userEmail = escape_html((string) $_SESSION['user']['email']);
               <span>Riwayat Pemantauan</span>
             </a>
           </li>
+          <li class="sidebar-menu-item">
+            <a href="detail_edukasi.php" class="sidebar-menu-link" id="menu-detail-edukasi" title="Detail Edukasi">
+              <i class="bi bi-book-half"></i>
+              <span>Detail Edukasi</span>
+            </a>
+          </li>
         </ul>
       </div>
 

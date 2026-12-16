@@ -347,33 +347,9 @@ function history_excel_create_workbook(array $records, string $logoPath): string
     return history_excel_create_zip($files);
 }
 
-function history_excel_export(mysqli $connection): never
+function history_excel_export(array $records): never
 {
     try {
-        $records = $connection->query(
-            'SELECT detection.id_detection, detection.id_user, detection.image_path,
-                detection.nama_penyakit, detection.tanggal_deteksi,
-                user.nama AS user_name, user.email AS user_email,
-                catalog.cause, catalog.prevention, catalog.recommendation,
-                COALESCE(disease_scan_counts.total_scans, 0) AS disease_scan_count
-             FROM detection
-             LEFT JOIN (
-                SELECT nama_penyakit, COUNT(*) AS total_scans
-                FROM detection
-                GROUP BY nama_penyakit
-             ) AS disease_scan_counts
-                ON disease_scan_counts.nama_penyakit = detection.nama_penyakit
-             LEFT JOIN `user` AS user ON user.id_user = detection.id_user
-             LEFT JOIN disease_catalog AS catalog
-                ON catalog.id = (
-                    SELECT MAX(catalog_match.id)
-                    FROM disease_catalog AS catalog_match
-                    WHERE catalog_match.disease_name COLLATE utf8mb4_unicode_ci
-                        = detection.nama_penyakit COLLATE utf8mb4_unicode_ci
-                )
-             ORDER BY disease_scan_count DESC, detection.tanggal_deteksi DESC, detection.id_detection DESC
-             LIMIT 100'
-        )->fetch_all(MYSQLI_ASSOC);
         $workbook = history_excel_create_workbook(
             $records,
             dirname(__DIR__) . '/assets/images/logo.jpg'
@@ -390,7 +366,7 @@ function history_excel_export(mysqli $connection): never
             http_response_code(500);
             header('Content-Type: text/plain; charset=UTF-8');
         }
-        echo 'Ekspor riwayat pemantauan gagal. Silakan periksa koneksi database dan coba kembali.';
+        echo 'Ekspor riwayat pemantauan dari Firebase gagal. Silakan coba kembali.';
         exit;
     }
 }

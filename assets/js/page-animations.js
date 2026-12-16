@@ -17,8 +17,8 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         });
     }, {
-        threshold: 0.08,
-        rootMargin: '0px 0px -24px 0px'
+        threshold: 0,
+        rootMargin: '0px'
     });
 
     revealElements.forEach(function (element) {

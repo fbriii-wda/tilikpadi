@@ -4,60 +4,119 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 require_login();
-require_once __DIR__ . '/config/database.php';
-require_once __DIR__ . '/includes/firebase_storage.php';
+require_once __DIR__ . '/includes/firebase.php';
 require_once __DIR__ . '/includes/history_excel_export.php';
+
+header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+header('Expires: 0');
 
 $historyRecords = [];
 $historyError = null;
-$historyStorageWarning = null;
-$historyStorageReady = is_string(getenv('FIREBASE_STORAGE_BUCKET'))
-    && trim((string) getenv('FIREBASE_STORAGE_BUCKET')) !== '';
-
-if (($_GET['export'] ?? '') === 'excel') {
-    history_excel_export(database());
-}
 
 try {
-    $historyRecords = database()->query(
-        'SELECT detection.id_detection, detection.id_user, detection.image_path,
-            detection.nama_penyakit, detection.confidence, detection.id_keparahan,
-            detection.tanggal_deteksi, detection.infected_ratio_percent,
-            COALESCE(disease_scan_counts.total_scans, 0) AS disease_scan_count,
-            user.nama AS user_name, user.email AS user_email,
-            severity.label_keparahan, severity.deskripsi AS severity_description
-         FROM detection
-         LEFT JOIN (
-            SELECT nama_penyakit, COUNT(*) AS total_scans
-            FROM detection
-            GROUP BY nama_penyakit
-         ) AS disease_scan_counts
-            ON disease_scan_counts.nama_penyakit = detection.nama_penyakit
-         LEFT JOIN `user` AS user ON user.id_user = detection.id_user
-         LEFT JOIN tingkat_keparahan AS severity ON severity.id_keparahan = detection.id_keparahan
-         ORDER BY disease_scan_count DESC, detection.tanggal_deteksi DESC, detection.id_detection DESC
-         LIMIT 100'
-    )->fetch_all(MYSQLI_ASSOC);
-
-    foreach ($historyRecords as &$historyRecord) {
-        $historyRecord['image_url'] = null;
-        $imagePath = trim((string) ($historyRecord['image_path'] ?? ''));
-        if ($historyStorageReady && $imagePath !== '') {
-            try {
-                $historyRecord['image_url'] = firebase_storage_detection_image_url($imagePath);
-            } catch (Throwable $exception) {
-                error_log('Scan history image URL generation failed: ' . $exception->getMessage());
-                $historyStorageReady = false;
-                $historyStorageWarning = 'Sebagian gambar tidak dapat dimuat dari Firebase Storage. Periksa FIREBASE_STORAGE_BUCKET, izin Storage, dan nilai detection.image_path.';
-            }
-        } elseif ($historyStorageReady === false && $imagePath !== '') {
-            $historyStorageWarning = 'Firebase Storage belum dikonfigurasi; gambar scan tidak dapat ditampilkan. Atur FIREBASE_STORAGE_BUCKET dan mulai ulang Apache/Laragon.';
+    $catalogByDisease = [];
+    foreach (firebase_firestore_list_documents('disease_catalog') as $catalogDocument) {
+        $catalog = $catalogDocument['data'];
+        $name = $catalog['disease_name'] ?? null;
+        if (is_string($name) && trim($name) !== '') {
+            $catalogByDisease[mb_strtolower(trim($name), 'UTF-8')] = $catalog;
         }
     }
+
+    $severityByLabel = [];
+    foreach (firebase_firestore_list_documents('severity_levels') as $severityDocument) {
+        $severity = $severityDocument['data'];
+        if (is_string($severity['label'] ?? null)) {
+            $severityByLabel[$severity['label']] = (string) ($severity['description'] ?? '');
+        }
+    }
+
+    $scans = firebase_firestore_collection_group_documents('scan_history');
+    $diseaseCounts = [];
+    foreach ($scans as $scan) {
+        $labels = $scan['data']['detectedLabels'] ?? [];
+        $disease = is_array($labels) && is_string($labels[0] ?? null) ? trim($labels[0]) : '';
+        if ($disease !== '') {
+            $key = mb_strtolower($disease, 'UTF-8');
+            $diseaseCounts[$key] = ($diseaseCounts[$key] ?? 0) + 1;
+        }
+    }
+
+    $userProfiles = [];
+    foreach ($scans as $scan) {
+        $data = $scan['data'];
+        $scannedAt = $data['scannedAt'] ?? null;
+        $segments = explode('/', (string) $scan['path']);
+        if (!$scannedAt instanceof DateTimeInterface || count($segments) !== 4 || $segments[0] !== 'user') {
+            continue;
+        }
+
+        $uid = $segments[1];
+        if (!array_key_exists($uid, $userProfiles)) {
+            $profile = firebase_firestore_document('user/' . $uid);
+            $userProfiles[$uid] = $profile['data'] ?? [];
+        }
+
+        $labels = $data['detectedLabels'] ?? [];
+        $disease = is_array($labels) && is_string($labels[0] ?? null) ? trim($labels[0]) : '';
+        $confidenceByLabel = is_array($data['confidenceByLabel'] ?? null)
+            ? $data['confidenceByLabel']
+            : [];
+        $severity = is_string($data['severity'] ?? null) ? $data['severity'] : null;
+        $catalog = $catalogByDisease[mb_strtolower($disease, 'UTF-8')] ?? [];
+        $imagePath = is_string($data['imageFirestorePath'] ?? null)
+            ? $data['imageFirestorePath']
+            : '';
+        $historyRecords[] = [
+            'id_detection' => $scan['id'],
+            'id_user' => $uid,
+            'image_path' => $imagePath,
+            'image_url' => preg_match('~^user/[A-Za-z0-9_-]+/scan_images/[A-Za-z0-9_-]+$~D', $imagePath) === 1
+                ? 'api/firestore-image.php?' . http_build_query(['path' => $imagePath])
+                : null,
+            'nama_penyakit' => $disease,
+            'confidence' => is_numeric($confidenceByLabel[$disease] ?? null)
+                ? (float) $confidenceByLabel[$disease]
+                : null,
+            'id_keparahan' => null,
+            'tanggal_deteksi' => DateTimeImmutable::createFromInterface($scannedAt)->format(DATE_ATOM),
+            'infected_ratio_percent' => isset($data['infectedRatioPercent'])
+                ? (float) $data['infectedRatioPercent']
+                : null,
+            'disease_scan_count' => $diseaseCounts[mb_strtolower($disease, 'UTF-8')] ?? 0,
+            'user_name' => is_string($userProfiles[$uid]['nama'] ?? null)
+                ? $userProfiles[$uid]['nama']
+                : null,
+            'user_email' => is_string($userProfiles[$uid]['email'] ?? null)
+                ? $userProfiles[$uid]['email']
+                : null,
+            'label_keparahan' => $severity,
+            'severity_description' => $severity !== null ? ($severityByLabel[$severity] ?? '') : '',
+            'cause' => (string) ($catalog['cause'] ?? ''),
+            'prevention' => (string) ($catalog['prevention'] ?? ''),
+            'recommendation' => (string) ($catalog['recommendation'] ?? ''),
+            '_sort' => $scannedAt->getTimestamp(),
+        ];
+    }
+
+    usort(
+        $historyRecords,
+        static fn (array $first, array $second): int =>
+            ($second['disease_scan_count'] <=> $first['disease_scan_count'])
+            ?: ($second['_sort'] <=> $first['_sort'])
+    );
+    foreach ($historyRecords as &$historyRecord) {
+        unset($historyRecord['_sort']);
+    }
     unset($historyRecord);
+
+    if (($_GET['export'] ?? '') === 'excel') {
+        history_excel_export($historyRecords);
+    }
 } catch (Throwable $exception) {
     error_log('Scan history loading failed: ' . $exception->getMessage());
-    $historyError = 'Riwayat pemindaian belum dapat dimuat. Pastikan MySQL aktif dan migrasi persentase area terinfeksi telah dijalankan.';
+    $historyError = 'Riwayat pemindaian belum dapat dimuat dari Firestore.';
 }
 ?>
 <!DOCTYPE html>
@@ -101,6 +160,7 @@ try {
           <li class="sidebar-menu-item"><a href="management_penyakit.php" class="sidebar-menu-link" id="menu-basictables" title="Manajemen Penyakit &amp; Solusi"><i class="bi bi-bug"></i><span>Manajemen Penyakit &amp; Solusi</span></a></li>
           <li class="sidebar-menu-item"><a href="management_pengguna.php" class="sidebar-menu-link" id="menu-uiforms" title="Manajemen Pengguna"><i class="bi bi-people"></i><span>Manajemen Pengguna</span></a></li>
           <li class="sidebar-menu-item"><a href="riwayat_pemantauan.php" class="sidebar-menu-link active" id="menu-uibuttons" title="Riwayat Pemantauan"><i class="bi bi-journal-text"></i><span>Riwayat Pemantauan</span></a></li>
+          <li class="sidebar-menu-item"><a href="detail_edukasi.php" class="sidebar-menu-link" id="menu-detail-edukasi" title="Detail Edukasi"><i class="bi bi-book-half"></i><span>Detail Edukasi</span></a></li>
         </ul>
       </div>
       <div class="sidebar-menu-section">
@@ -181,10 +241,7 @@ try {
     </div>
 
     <?php if ($historyError !== null): ?>
-      <div class="alert alert-danger" role="alert"><?= escape_html($historyError) ?> Jalankan migrasi <code>database/migrations/20261022_add_infected_ratio_to_detection.sql</code> satu kali melalui phpMyAdmin.</div>
-    <?php endif; ?>
-    <?php if ($historyStorageWarning !== null): ?>
-      <div class="alert alert-warning" role="alert"><?= escape_html($historyStorageWarning) ?></div>
+      <div class="alert alert-danger" role="alert"><?= escape_html($historyError) ?></div>
     <?php endif; ?>
 
     <section class="card border-0 shadow-sm" aria-labelledby="scan-history-title">
@@ -215,7 +272,7 @@ try {
             </thead>
             <tbody>
               <?php if ($historyRecords === []): ?>
-                <tr><td colspan="6" class="text-center text-muted py-5">Belum ada rekam jejak pemindaian di database.</td></tr>
+                <tr><td colspan="7" class="text-center text-muted py-5">Belum ada rekam jejak pemindaian di Firestore.</td></tr>
               <?php else: ?>
                 <?php foreach ($historyRecords as $historyRecord): ?>
                   <tr data-history-row>
@@ -228,15 +285,6 @@ try {
                       <div class="small text-muted">ID scan #<?= (int) $historyRecord['id_detection'] ?></div>
                     </td>
                     <td>
-                      <?php if (is_string($historyRecord['image_url'])): ?>
-                        <a href="<?= escape_html($historyRecord['image_url']) ?>" target="_blank" rel="noopener noreferrer" aria-label="Buka citra scan #<?= (int) $historyRecord['id_detection'] ?>">
-                          <img src="<?= escape_html($historyRecord['image_url']) ?>" alt="Citra daun pada scan #<?= (int) $historyRecord['id_detection'] ?>" loading="lazy" class="img-thumbnail" style="width: 96px; height: 72px; object-fit: cover">
-                        </a>
-                      <?php else: ?>
-                        <span class="text-muted small">Citra tidak tersedia</span>
-                      <?php endif; ?>
-                    </td>
-                    <td>
                       <?php if (is_string($historyRecord['user_name'])): ?>
                         <div><?= escape_html((string) $historyRecord['user_name']) ?></div>
                         <?php if (is_string($historyRecord['user_email'])): ?><div class="small text-muted"><?= escape_html((string) $historyRecord['user_email']) ?></div><?php endif; ?>
@@ -247,38 +295,43 @@ try {
                     <td>
                       <strong><?= escape_html((string) $historyRecord['nama_penyakit']) ?></strong>
                       <div class="small text-muted mt-1">Dipindai <?= (int) $historyRecord['disease_scan_count'] ?> kali</div>
-                    </td>
-                    <td>
                       <?php if ($historyRecord['confidence'] === null): ?>
-                        <span class="text-muted">Belum tercatat</span>
+                        <div class="small text-muted">Skor model belum tercatat</div>
                       <?php else: ?>
-                        <?= escape_html(number_format((float) $historyRecord['confidence'], 4, ',', '.')) ?>
-                        <div class="small text-muted">skor model</div>
+                        <div class="small text-muted">Skor model <?= escape_html(number_format((float) $historyRecord['confidence'], 4, ',', '.')) ?></div>
                       <?php endif; ?>
-                    </td>
-                    <td>
                       <?php if (is_string($historyRecord['label_keparahan'])): ?>
-                        <span class="badge text-bg-<?= $historyRecord['label_keparahan'] === 'Parah' ? 'danger' : ($historyRecord['label_keparahan'] === 'Sedang' ? 'warning' : 'success') ?>"><?= escape_html((string) $historyRecord['label_keparahan']) ?></span>
+                        <div><span class="badge text-bg-<?= $historyRecord['label_keparahan'] === 'Parah' ? 'danger' : ($historyRecord['label_keparahan'] === 'Sedang' ? 'warning' : 'success') ?>"><?= escape_html((string) $historyRecord['label_keparahan']) ?></span></div>
                       <?php else: ?>
-                        <span class="text-muted">Belum diklasifikasikan</span>
+                        <div class="small text-muted">Keparahan belum diklasifikasikan</div>
                       <?php endif; ?>
                       <?php if ($historyRecord['infected_ratio_percent'] !== null): ?>
                         <div class="small text-muted mt-1"><?= escape_html(number_format((float) $historyRecord['infected_ratio_percent'], 2, ',', '.')) ?>% area terinfeksi</div>
-                      <?php else: ?>
-                        <div class="small text-muted mt-1">Persentase belum tercatat</div>
                       <?php endif; ?>
                       <?php if (is_string($historyRecord['severity_description']) && $historyRecord['severity_description'] !== ''): ?>
                         <div class="small text-muted mt-1"><?= escape_html((string) $historyRecord['severity_description']) ?></div>
                       <?php endif; ?>
                     </td>
+                    <td>
+                      <?php if (is_string($historyRecord['image_url'])): ?>
+                        <a href="<?= escape_html($historyRecord['image_url']) ?>" target="_blank" rel="noopener noreferrer" aria-label="Buka citra scan #<?= (int) $historyRecord['id_detection'] ?>">
+                          <img src="<?= escape_html($historyRecord['image_url']) ?>" alt="Citra daun pada scan #<?= (int) $historyRecord['id_detection'] ?>" loading="lazy" class="img-thumbnail" style="width: 96px; height: 72px; object-fit: cover">
+                        </a>
+                      <?php else: ?>
+                        <span class="text-muted small">Foto belum tersinkron dari aplikasi</span>
+                      <?php endif; ?>
+                    </td>
+                    <td><?= $historyRecord['cause'] !== '' ? nl2br(escape_html((string) $historyRecord['cause'])) : '<span class="text-muted">Belum tersedia</span>' ?></td>
+                    <td><?= $historyRecord['prevention'] !== '' ? nl2br(escape_html((string) $historyRecord['prevention'])) : '<span class="text-muted">Belum tersedia</span>' ?></td>
+                    <td><?= $historyRecord['recommendation'] !== '' ? nl2br(escape_html((string) $historyRecord['recommendation'])) : '<span class="text-muted">Belum tersedia</span>' ?></td>
                   </tr>
                 <?php endforeach; ?>
-                <tr id="history-no-results" hidden><td colspan="6" class="text-center text-muted py-4">Tidak ada riwayat yang cocok dengan pencarian.</td></tr>
+                <tr id="history-no-results" hidden><td colspan="7" class="text-center text-muted py-4">Tidak ada riwayat yang cocok dengan pencarian.</td></tr>
               <?php endif; ?>
             </tbody>
           </table>
         </div>
-        <p class="small text-muted mb-0">Menampilkan maksimal 100 pemindaian, diurutkan berdasarkan frekuensi penyakit lalu waktu terbaru. Ekspor Excel mengikuti kolom tabel; pencegahan belum tersedia karena belum disimpan di database.</p>
+        <p class="small text-muted mb-0">Menampilkan semua pemindaian, diurutkan berdasarkan frekuensi penyakit lalu waktu terbaru. Skor dan tingkat keparahan ditampilkan bersama nama penyakit; kolom penanganan diambil dari katalog Firestore. Ekspor Excel mengikuti kolom utamanya.</p>
       </div>
     </section>
 
@@ -313,6 +366,7 @@ try {
           <li><a href="index.php" class="footer-link">Beranda</a></li>
           <li><a href="index.php" class="footer-link">Analitik Pemindaian</a></li>
           <li><a href="riwayat_pemantauan.php" class="footer-link">Riwayat Scan</a></li>
+          <li><a href="detail_edukasi.php" class="footer-link">Detail Edukasi</a></li>
         </ul>
       </div>
     </footer>
@@ -324,7 +378,7 @@ try {
   <script src="assets/libs/flatpickr/flatpickr.min.js"></script>
 
   <script src="assets/js/dashboard.js?v=202611210049"></script>
-  <script src="assets/js/page-animations.js?v=202611210112"></script>
+  <script src="assets/js/page-animations.js?v=202612160649"></script>
 </body>
 
 </html>

@@ -1,1 +1,2 @@
 ErrorDocument 404 /Tilik_Padi/page-404.php
+SetEnv FIREBASE_WEB_API_KEY "AIzaSyDILsFdf1TH9Exe9f1y54hVgIakpY7EaS4"

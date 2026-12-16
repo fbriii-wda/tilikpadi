@@ -10,6 +10,7 @@ if (isset($_SESSION['user']['id'])) {
 }
 
 $error = '';
+$message = '';
 $name = '';
 $email = '';
 
@@ -21,38 +22,46 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!valid_csrf_token($_POST['csrf_token'] ?? null)) {
         $error = 'Sesi formulir tidak valid. Muat ulang halaman lalu coba lagi.';
-    } elseif ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+    } elseif (
+        $name === ''
+        || mb_strlen($name, 'UTF-8') > 80
+        || strlen($email) > 254
+        || !filter_var($email, FILTER_VALIDATE_EMAIL)
+    ) {
         $error = 'Masukkan nama dan alamat email yang valid.';
-    } elseif (strlen($password) < 8) {
-        $error = 'Kata sandi harus terdiri dari minimal 8 karakter.';
+    } elseif (strlen($password) < 8 || strlen($password) > 1024) {
+        $error = 'Kata sandi harus terdiri dari 8 sampai 1024 karakter.';
     } elseif ($password !== $passwordConfirmation) {
         $error = 'Konfirmasi kata sandi tidak cocok.';
     } else {
         try {
-            require_once __DIR__ . '/config/database.php';
-            $lastLoginAt = (new DateTimeImmutable(
-                'now',
-                new DateTimeZone('Asia/Jakarta')
-            ))->format('Y-m-d H:i:s');
-            $statement = database()->prepare(
-                'INSERT INTO `user` (nama, email, password, last_login_at) VALUES (?, ?, ?, ?)'
-            );
-            $passwordHash = password_hash($password, PASSWORD_DEFAULT);
-            $statement->bind_param('ssss', $name, $email, $passwordHash, $lastLoginAt);
-            $statement->execute();
-
-            session_regenerate_id(true);
-            $_SESSION['user'] = [
-                'id' => $statement->insert_id,
-                'name' => $name,
-                'email' => $email,
-            ];
-            header('Location: index.php');
-            exit;
-        } catch (mysqli_sql_exception $exception) {
-            $error = $exception->getCode() === 1062
-                ? 'Alamat email tersebut sudah terdaftar.'
-                : 'Registrasi gagal. Pastikan database tilikpadi dan tabel user sudah tersedia.';
+            require_once __DIR__ . '/includes/firebase_auth.php';
+            $user = firebase_auth_register($name, $email, $password);
+            try {
+                firebase_firestore_set_document('user/' . $user['uid'], [
+                    'uid' => $user['uid'],
+                    'nama' => $name,
+                    'email' => $user['email'],
+                    'telepon' => '',
+                    'role' => 'Petani',
+                    'created_at' => new DateTimeImmutable('now', new DateTimeZone('UTC')),
+                ], false);
+            } catch (Throwable $exception) {
+                error_log('Firebase profile creation after registration failed: ' . $exception->getMessage());
+                throw new DomainException('Akun Firebase sudah dibuat, tetapi profil Firestore belum tersimpan. Jangan daftarkan ulang; hubungi administrator.');
+            }
+            $message = 'Akun Firebase berhasil dibuat. Firebase mengirim tautan verifikasi (bukan kode angka) ke email Anda. Verifikasi sebelum masuk ke aplikasi Tilik Padi.';
+            $name = '';
+            $email = '';
+        } catch (DomainException $exception) {
+            $error = $exception->getMessage();
+        } catch (Throwable $exception) {
+            if (str_contains($exception->getMessage(), 'EMAIL_EXISTS')) {
+                $error = 'Alamat email tersebut sudah terdaftar.';
+            } else {
+                error_log('Firebase registration failed: ' . $exception->getMessage());
+                $error = 'Registrasi Firebase gagal. Periksa konfigurasi Firebase Authentication.';
+            }
         }
     }
 }
@@ -76,10 +85,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <a href="page-login.php" class="login-brand text-decoration-none">
                 <img src="assets/images/newlogo.jpg" alt="Logo Tilik Padi" class="brand-logo-image">
             </a>
-            <p class="login-subtitle">Buat akun untuk mengakses dasbor.</p>
+            <p class="login-subtitle">Buat akun petani Firebase untuk digunakan di aplikasi Tilik Padi.</p>
 
             <?php if ($error !== ''): ?>
                 <div class="alert alert-danger" role="alert"><?= escape_html($error) ?></div>
+            <?php endif; ?>
+            <?php if ($message !== ''): ?>
+                <div class="alert alert-success" role="status"><?= escape_html($message) ?></div>
             <?php endif; ?>
 
             <form method="post" class="needs-validation" novalidate>

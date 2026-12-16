@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/api_auth.php';
+require_once __DIR__ . '/../includes/firebase.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate');
@@ -35,38 +36,54 @@ if (!in_array($method, ['GET', 'POST'], true)) {
 }
 
 try {
-    $connection = database();
-    $currentUser = api_auth_require_detection_user($connection);
-    $userId = $currentUser['id_user'];
+    $currentUser = api_auth_require_detection_user();
+    $uid = $currentUser['uid'];
+    $collectionPath = 'user/' . $uid . '/scan_history';
 
     if ($method === 'GET') {
         $limit = detections_api_integer_parameter('limit', 20, 1, 100);
         $offset = detections_api_integer_parameter('offset', 0, 0, 10000);
-        $statement = $connection->prepare(
-            'SELECT id_detection, nama_penyakit, confidence, id_keparahan,
-                tanggal_deteksi, infected_ratio_percent, NULLIF(image_path, \'\') AS image_path
-             FROM detection
-             WHERE id_user = ?
-             ORDER BY tanggal_deteksi DESC, id_detection DESC
-             LIMIT ? OFFSET ?'
-        );
-        $statement->bind_param('iii', $userId, $limit, $offset);
-        $statement->execute();
-        $records = $statement->get_result()->fetch_all(MYSQLI_ASSOC);
+        $documents = firebase_firestore_list_documents($collectionPath);
+        usort(
+            $documents,
+            static function (array $first, array $second): int {
+                $firstTime = $first['data']['scannedAt'] ?? null;
+                $secondTime = $second['data']['scannedAt'] ?? null;
+                $firstTimestamp = $firstTime instanceof DateTimeInterface ? $firstTime->getTimestamp() : 0;
+                $secondTimestamp = $secondTime instanceof DateTimeInterface ? $secondTime->getTimestamp() : 0;
 
-        foreach ($records as &$record) {
-            $record['id_detection'] = (int) $record['id_detection'];
-            $record['confidence'] = $record['confidence'] === null
-                ? null
-                : (float) $record['confidence'];
-            $record['id_keparahan'] = $record['id_keparahan'] === null
-                ? null
-                : (int) $record['id_keparahan'];
-            $record['infected_ratio_percent'] = $record['infected_ratio_percent'] === null
-                ? null
-                : (float) $record['infected_ratio_percent'];
+                return $secondTimestamp <=> $firstTimestamp;
+            }
+        );
+
+        $records = [];
+        foreach (array_slice($documents, $offset, $limit) as $document) {
+            $data = $document['data'];
+            $labels = is_array($data['detectedLabels'] ?? null) ? $data['detectedLabels'] : [];
+            $primaryLabel = is_string($labels[0] ?? null) ? $labels[0] : '';
+            $confidenceMap = is_array($data['confidenceByLabel'] ?? null)
+                ? $data['confidenceByLabel']
+                : [];
+            $scannedAt = $data['scannedAt'] ?? null;
+            $records[] = [
+                'id_detection' => $document['id'],
+                'source_ref' => $document['id'],
+                'nama_penyakit' => $primaryLabel,
+                'confidence' => isset($confidenceMap[$primaryLabel])
+                    ? (float) $confidenceMap[$primaryLabel]
+                    : null,
+                'severity' => is_string($data['severity'] ?? null) ? $data['severity'] : null,
+                'tanggal_deteksi' => $scannedAt instanceof DateTimeInterface
+                    ? $scannedAt->format(DATE_ATOM)
+                    : null,
+                'infected_ratio_percent' => isset($data['infectedRatioPercent'])
+                    ? (float) $data['infectedRatioPercent']
+                    : null,
+                'image_path' => is_string($data['imageFirestorePath'] ?? null)
+                    ? $data['imageFirestorePath']
+                    : null,
+            ];
         }
-        unset($record);
 
         detections_api_respond(200, [
             'data' => $records,
@@ -75,31 +92,12 @@ try {
         ]);
     }
 
-    $contentType = strtolower(trim(explode(';', (string) ($_SERVER['CONTENT_TYPE'] ?? ''))[0]));
-    if ($contentType !== 'application/json') {
-        detections_api_respond(415, ['error' => 'Kirim data dengan Content-Type: application/json.']);
-    }
-
-    $rawBody = file_get_contents('php://input', false, null, 0, 16385);
-    if (!is_string($rawBody) || strlen($rawBody) > 16384) {
-        detections_api_respond(413, ['error' => 'Ukuran permintaan melebihi batas 16 KB.']);
-    }
-
-    try {
-        $payload = json_decode($rawBody, true, 32, JSON_THROW_ON_ERROR);
-    } catch (JsonException) {
-        detections_api_respond(400, ['error' => 'Body permintaan harus berupa JSON yang valid.']);
-    }
-    if (!is_array($payload)) {
-        detections_api_respond(400, ['error' => 'Body permintaan harus berupa objek JSON.']);
-    }
-
+    $payload = api_auth_request_body();
     $allowedFields = [
         'nama_penyakit',
         'confidence',
         'severity',
         'infected_ratio_percent',
-        'image_path',
         'source_ref',
         'tanggal_deteksi',
     ];
@@ -114,56 +112,29 @@ try {
     $diseaseName = trim($diseaseName);
 
     $confidence = $payload['confidence'] ?? null;
-    if ($confidence !== null) {
-        if (
+    if (
+        $confidence !== null
+        && (
             (!is_int($confidence) && !is_float($confidence))
             || !is_finite((float) $confidence)
             || $confidence < 0
             || $confidence > 1
-        ) {
-            detections_api_respond(422, ['error' => 'confidence harus berupa angka antara 0 dan 1 atau null untuk data lama yang belum memilikinya.']);
-        }
-        $confidence = (float) $confidence;
+        )
+    ) {
+        detections_api_respond(422, ['error' => 'confidence harus berupa angka antara 0 dan 1 atau null.']);
     }
 
     $sourceRef = $payload['source_ref'] ?? null;
     if (
-        $sourceRef !== null
-        && (
-            !is_string($sourceRef)
-            || trim($sourceRef) === ''
-            || strlen($sourceRef) > 160
-            || preg_match('/[\x00-\x1F\x7F]/', $sourceRef) === 1
-        )
+        !is_string($sourceRef)
+        || preg_match('/^[A-Za-z0-9_-]{1,140}$/D', $sourceRef) !== 1
     ) {
-        detections_api_respond(422, ['error' => 'source_ref harus berupa ID sumber maksimal 160 byte tanpa karakter kontrol.']);
-    }
-    if ($confidence === null && $sourceRef === null) {
-        detections_api_respond(422, ['error' => 'confidence hanya boleh null untuk data lama dengan source_ref yang stabil.']);
-    }
-
-    $infectedRatio = $payload['infected_ratio_percent'] ?? null;
-    if ($infectedRatio !== null) {
-        if (
-            (!is_int($infectedRatio) && !is_float($infectedRatio))
-            || !is_finite((float) $infectedRatio)
-            || $infectedRatio < 0
-            || $infectedRatio > 100
-        ) {
-            detections_api_respond(422, ['error' => 'infected_ratio_percent harus berupa angka antara 0 dan 100.']);
-        }
-        $infectedRatio = (float) $infectedRatio;
-    }
-
-    $imagePath = $payload['image_path'] ?? '';
-    if (!is_string($imagePath) || strlen($imagePath) > 255 || preg_match('/[\x00-\x1F\x7F]/', $imagePath) === 1) {
-        detections_api_respond(422, ['error' => 'image_path harus berupa path citra maksimal 255 byte tanpa karakter kontrol.']);
+        detections_api_respond(422, ['error' => 'source_ref wajib berupa ID dokumen yang valid.']);
     }
 
     $scannedAt = $payload['tanggal_deteksi'] ?? null;
     if ($scannedAt === null) {
-        $scannedAt = (new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')))
-            ->format('Y-m-d H:i:s');
+        $scannedAt = new DateTimeImmutable('now', new DateTimeZone('UTC'));
     } elseif (
         !is_string($scannedAt)
         || strlen($scannedAt) > 40
@@ -172,57 +143,69 @@ try {
         detections_api_respond(422, ['error' => 'tanggal_deteksi harus berupa tanggal ISO-8601 yang valid.']);
     } else {
         try {
-            $scannedAt = (new DateTimeImmutable($scannedAt))
-                ->setTimezone(new DateTimeZone('Asia/Jakarta'))
-                ->format('Y-m-d H:i:s');
+            $scannedAt = new DateTimeImmutable($scannedAt);
         } catch (Throwable) {
             detections_api_respond(422, ['error' => 'tanggal_deteksi harus berupa tanggal ISO-8601 yang valid.']);
         }
     }
 
-    $severityId = null;
-    if (array_key_exists('severity', $payload) && $payload['severity'] !== null) {
-        $severity = $payload['severity'];
-        if (!is_string($severity) || trim($severity) === '' || mb_strlen(trim($severity), 'UTF-8') > 50) {
-            detections_api_respond(422, ['error' => 'severity harus berupa label tingkat keparahan yang valid.']);
-        }
-
-        $severity = trim($severity);
-        $severityStatement = $connection->prepare(
-            'SELECT id_keparahan FROM tingkat_keparahan WHERE label_keparahan = ? LIMIT 1'
-        );
-        $severityStatement->bind_param('s', $severity);
-        $severityStatement->execute();
-        $severityRecord = $severityStatement->get_result()->fetch_assoc();
-        if (!is_array($severityRecord)) {
-            detections_api_respond(422, ['error' => 'Label severity tidak ditemukan.']);
-        }
-        $severityId = (int) $severityRecord['id_keparahan'];
+    $severity = $payload['severity'] ?? null;
+    if ($severity !== null && (!is_string($severity) || mb_strlen(trim($severity), 'UTF-8') > 50)) {
+        detections_api_respond(422, ['error' => 'severity harus berupa label tingkat keparahan yang valid.']);
+    }
+    $infectedRatio = $payload['infected_ratio_percent'] ?? null;
+    if (
+        $infectedRatio !== null
+        && (
+            (!is_int($infectedRatio) && !is_float($infectedRatio))
+            || !is_finite((float) $infectedRatio)
+            || $infectedRatio < 0
+            || $infectedRatio > 100
+        )
+    ) {
+        detections_api_respond(422, ['error' => 'infected_ratio_percent harus berupa angka antara 0 dan 100.']);
     }
 
-    $insert = $connection->prepare(
-        'INSERT INTO detection
-            (id_user, image_path, source_ref, nama_penyakit, confidence,
-             id_keparahan, infected_ratio_percent, tanggal_deteksi)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE id_detection = LAST_INSERT_ID(id_detection)'
-    );
-    $insert->bind_param(
-        'isssdids',
-        $userId,
-        $imagePath,
-        $sourceRef,
-        $diseaseName,
-        $confidence,
-        $severityId,
-        $infectedRatio,
-        $scannedAt
-    );
-    $insert->execute();
+    $documentPath = $collectionPath . '/' . $sourceRef;
+    $existing = firebase_firestore_document($documentPath);
+    $existingData = $existing['data'] ?? [];
+    $labels = is_array($existingData['detectedLabels'] ?? null)
+        ? array_values(array_filter($existingData['detectedLabels'], 'is_string'))
+        : [];
+    if (!in_array($diseaseName, $labels, true)) {
+        $labels[] = $diseaseName;
+    }
+    $confidenceByLabel = is_array($existingData['confidenceByLabel'] ?? null)
+        ? $existingData['confidenceByLabel']
+        : [];
+    if ($confidence !== null) {
+        $confidenceByLabel[$diseaseName] = (float) $confidence;
+    }
+
+    $record = [
+        'detectedLabels' => $labels,
+        'confidenceByLabel' => $confidenceByLabel,
+        'scannedAt' => $existingData['scannedAt'] ?? $scannedAt,
+    ];
+    if (is_string($existingData['imagePath'] ?? null)) {
+        $record['imagePath'] = $existingData['imagePath'];
+    }
+    if (is_string($existingData['imageFirestorePath'] ?? null)) {
+        $record['imageFirestorePath'] = $existingData['imageFirestorePath'];
+    }
+    if ($severity !== null) {
+        $record['severity'] = trim($severity);
+    }
+    if ($infectedRatio !== null) {
+        $record['infectedRatioPercent'] = (float) $infectedRatio;
+    }
+
+    firebase_firestore_set_document($documentPath, $record, true);
 
     detections_api_respond(201, [
-        'message' => 'Hasil deteksi berhasil disimpan.',
-        'id_detection' => $insert->insert_id,
+        'message' => 'Hasil deteksi berhasil disimpan ke Firestore.',
+        'id_detection' => $sourceRef,
+        'image_path' => $record['imageFirestorePath'] ?? null,
     ]);
 } catch (Throwable $exception) {
     error_log('Detection API request failed: ' . $exception->getMessage());

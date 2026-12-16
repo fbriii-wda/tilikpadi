@@ -9,7 +9,29 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
 
 function require_login(): void
 {
-    if (!isset($_SESSION['user']['id'])) {
+    $uid = $_SESSION['user']['uid'] ?? null;
+    if (!is_string($uid) || $uid === '' || ($_SESSION['user']['role'] ?? null) !== 'Administrator') {
+        $_SESSION = [];
+        header('Location: page-login.php');
+        exit;
+    }
+
+    require_once __DIR__ . '/firebase_auth.php';
+    try {
+        $user = firebase_auth_admin()->getUser($uid);
+    } catch (Throwable $exception) {
+        error_log('Administrator session verification failed: ' . $exception->getMessage());
+        http_response_code(503);
+        exit('Verifikasi sesi Firebase tidak tersedia. Coba kembali nanti.');
+    }
+
+    if (
+        $user->disabled
+        || !$user->emailVerified
+        || ($user->customClaims['admin'] ?? false) !== true
+    ) {
+        $_SESSION = [];
+        session_destroy();
         header('Location: page-login.php');
         exit;
     }

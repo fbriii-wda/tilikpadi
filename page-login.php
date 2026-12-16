@@ -10,6 +10,7 @@ if (isset($_SESSION['user']['id'])) {
 }
 
 $error = '';
+$message = '';
 $email = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -22,39 +23,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Email atau kata sandi tidak valid.';
     } else {
         try {
-            require_once __DIR__ . '/config/database.php';
-            $statement = database()->prepare(
-                'SELECT id_user, nama, email, password FROM `user` WHERE email = ? LIMIT 1'
-            );
-            $statement->bind_param('s', $email);
-            $statement->execute();
-            $user = $statement->get_result()->fetch_assoc();
-
-            if ($user && password_verify($password, $user['password'])) {
-                $lastLoginAt = (new DateTimeImmutable(
-                    'now',
-                    new DateTimeZone('Asia/Jakarta')
-                ))->format('Y-m-d H:i:s');
-                $updateLastLogin = database()->prepare(
-                    'UPDATE `user` SET last_login_at = ? WHERE id_user = ?'
-                );
-                $userId = (int) $user['id_user'];
-                $updateLastLogin->bind_param('si', $lastLoginAt, $userId);
-                $updateLastLogin->execute();
-
+            require_once __DIR__ . '/includes/firebase_auth.php';
+            $signIn = firebase_auth_sign_in($email, $password);
+            $firebaseUser = firebase_auth_admin()->getUser((string) $signIn['localId']);
+            if ($firebaseUser->disabled) {
+                $error = 'Akun Firebase ini dinonaktifkan. Hubungi administrator.';
+            } elseif (!$firebaseUser->emailVerified) {
+                try {
+                    firebase_auth_send_email_verification((string) $signIn['idToken']);
+                    $message = 'Email Anda belum terverifikasi. Tautan verifikasi baru telah dikirim. Periksa kotak masuk, folder spam, dan Promosi.';
+                } catch (Throwable $verificationException) {
+                    error_log('Firebase verification email resend failed: ' . $verificationException->getMessage());
+                    $error = 'Email belum terverifikasi dan Firebase gagal mengirim ulang tautan. Pastikan email benar, lalu coba lagi nanti atau hubungi administrator.';
+                }
+            } elseif (($firebaseUser->customClaims['admin'] ?? false) !== true) {
+                $error = 'Akun ini belum diberi akses Administrator Firebase.';
+            } else {
+                $displayName = $firebaseUser->displayName ?: strstr($email, '@', true);
+                $name = is_string($displayName) && trim($displayName) !== ''
+                    ? trim($displayName)
+                    : $email;
                 session_regenerate_id(true);
                 $_SESSION['user'] = [
-                    'id' => (int) $user['id_user'],
-                    'name' => $user['nama'],
-                    'email' => $user['email'],
+                    'id' => $firebaseUser->uid,
+                    'uid' => $firebaseUser->uid,
+                    'name' => $name,
+                    'email' => $firebaseUser->email ?? $email,
+                    'role' => 'Administrator',
                 ];
                 header('Location: index.php');
                 exit;
             }
-
-            $error = 'Email atau kata sandi salah.';
-        } catch (mysqli_sql_exception $exception) {
-            $error = 'Login gagal. Pastikan database tilikpadi dan tabel user sudah tersedia.';
+        } catch (Throwable $exception) {
+            if (
+                str_contains($exception->getMessage(), 'EMAIL_NOT_FOUND')
+                || str_contains($exception->getMessage(), 'INVALID_PASSWORD')
+                || str_contains($exception->getMessage(), 'INVALID_LOGIN_CREDENTIALS')
+                || str_contains($exception->getMessage(), 'USER_DISABLED')
+            ) {
+                $error = 'Email atau kata sandi salah.';
+            } else {
+                error_log('Firebase administrator login failed: ' . $exception->getMessage());
+                $error = 'Login Firebase gagal. Periksa konfigurasi Firebase Authentication.';
+            }
         }
     }
 }
@@ -92,6 +103,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             <?php if ($error !== ''): ?>
                 <div class="alert alert-danger" role="alert"><?= escape_html($error) ?></div>
+            <?php endif; ?>
+            <?php if ($message !== ''): ?>
+                <div class="alert alert-success" role="status"><?= escape_html($message) ?></div>
             <?php endif; ?>
             
             <form action="page-login.php" method="POST" id="loginForm" class="needs-validation" novalidate>

@@ -3,142 +3,153 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/firebase.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate');
 
-if (!isset($_SESSION['user']['id'])) {
+if (
+    !is_string($_SESSION['user']['uid'] ?? null)
+    || ($_SESSION['user']['role'] ?? null) !== 'Administrator'
+) {
     http_response_code(401);
-    echo json_encode(['error' => 'Sesi login telah berakhir.']);
+    echo json_encode(['error' => 'Sesi login telah berakhir.'], JSON_THROW_ON_ERROR);
     exit;
 }
 
 try {
-    require_once __DIR__ . '/../config/database.php';
+    require_once __DIR__ . '/../includes/firebase_auth.php';
+    $administrator = firebase_auth_admin()->getUser((string) $_SESSION['user']['uid']);
+    if (
+        $administrator->disabled
+        || !$administrator->emailVerified
+        || ($administrator->customClaims['admin'] ?? false) !== true
+    ) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Akses administrator Firebase tidak tersedia.'], JSON_THROW_ON_ERROR);
+        exit;
+    }
 
     $timezone = new DateTimeZone('Asia/Jakarta');
-    $currentYear = (int) (new DateTimeImmutable('now', $timezone))->format('Y');
+    $today = new DateTimeImmutable('today', $timezone);
+    $tomorrow = $today->modify('+1 day');
     $requestedYear = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT);
-    $year = $requestedYear === null ? $currentYear : $requestedYear;
-
+    $year = $requestedYear === null ? (int) $today->format('Y') : $requestedYear;
     if ($year < 2000 || $year > 2100) {
         http_response_code(400);
         echo json_encode(['error' => 'Tahun statistik tidak valid.'], JSON_THROW_ON_ERROR);
         exit;
     }
 
-    $today = new DateTimeImmutable('today', $timezone);
-    $tomorrow = $today->modify('+1 day');
-    $startOfDay = $today->format('Y-m-d H:i:s');
-    $startOfTomorrow = $tomorrow->format('Y-m-d H:i:s');
-    $startOfYear = sprintf('%04d-01-01 00:00:00', $year);
-    $startOfNextYear = sprintf('%04d-01-01 00:00:00', $year + 1);
     $monthlyScans = array_fill(1, 12, 0);
+    $allScans = firebase_firestore_collection_group_documents('scan_history');
+    $severityCounts = [];
+    $diseaseNames = [];
+    $recent = [];
+    $profileCache = [];
 
-    $scanStatement = database()->prepare(
-        'SELECT MONTH(tanggal_deteksi) AS scan_month, COUNT(*) AS scan_count
-         FROM detection
-         WHERE tanggal_deteksi >= ? AND tanggal_deteksi < ?
-         GROUP BY MONTH(tanggal_deteksi)'
-    );
-    $scanStatement->bind_param('ss', $startOfYear, $startOfNextYear);
-    $scanStatement->execute();
-    foreach ($scanStatement->get_result()->fetch_all(MYSQLI_ASSOC) as $month) {
-        $monthlyScans[(int) $month['scan_month']] = (int) $month['scan_count'];
-    }
+    foreach ($allScans as $scan) {
+        $data = $scan['data'];
+        $scannedAt = $data['scannedAt'] ?? null;
+        if (!$scannedAt instanceof DateTimeInterface) {
+            continue;
+        }
 
-    $severityStatement = database()->prepare(
-        'SELECT severity.id_keparahan, severity.label_keparahan, COUNT(detection.id_detection) AS scan_count
-         FROM tingkat_keparahan AS severity
-         LEFT JOIN detection
-            ON detection.id_keparahan = severity.id_keparahan
-            AND detection.tanggal_deteksi >= ?
-            AND detection.tanggal_deteksi < ?
-         GROUP BY severity.id_keparahan, severity.label_keparahan
-         ORDER BY severity.id_keparahan'
-    );
-    $severityStatement->bind_param('ss', $startOfYear, $startOfNextYear);
-    $severityStatement->execute();
-    $severityDistribution = [];
-    foreach ($severityStatement->get_result()->fetch_all(MYSQLI_ASSOC) as $severity) {
-        $severityDistribution[] = [
-            'label' => $severity['label_keparahan'],
-            'count' => (int) $severity['scan_count'],
-        ];
-    }
-
-    $recentStatement = database()->prepare(
-        'SELECT detection.nama_penyakit, detection.confidence, detection.tanggal_deteksi,
-            user.nama AS user_name, severity.label_keparahan
-         FROM detection
-         LEFT JOIN `user` AS user ON user.id_user = detection.id_user
-         LEFT JOIN tingkat_keparahan AS severity ON severity.id_keparahan = detection.id_keparahan
-         WHERE detection.tanggal_deteksi >= ? AND detection.tanggal_deteksi < ?
-         ORDER BY detection.tanggal_deteksi DESC
-         LIMIT 5'
-    );
-    $recentStatement->bind_param('ss', $startOfYear, $startOfNextYear);
-    $recentStatement->execute();
-    $recentDetections = [];
-    foreach ($recentStatement->get_result()->fetch_all(MYSQLI_ASSOC) as $detection) {
-        $recentDetections[] = [
-            'disease' => $detection['nama_penyakit'],
-            'confidence' => $detection['confidence'] === null
-                ? null
-                : (float) $detection['confidence'],
-            'date' => $detection['tanggal_deteksi'],
-            'user' => $detection['user_name'],
-            'severity' => $detection['label_keparahan'],
-        ];
-    }
-
-    $registeredUsers = null;
-    $activeUsers = null;
-    $userStatsError = null;
-    try {
-        require_once __DIR__ . '/../includes/firebase.php';
-
-        $applicationUsers = firebase_auth_list_users();
-        $registeredUsers = count($applicationUsers);
-        $activeUsers = 0;
-        foreach ($applicationUsers as $applicationUser) {
-            $lastLoginAt = $applicationUser['last_login_at'];
-            if (
-                $lastLoginAt instanceof DateTimeImmutable
-                && $lastLoginAt->setTimezone($timezone) >= $today
-                && $lastLoginAt->setTimezone($timezone) < $tomorrow
-            ) {
-                $activeUsers++;
+        $scannedAtLocal = DateTimeImmutable::createFromInterface($scannedAt)->setTimezone($timezone);
+        $labels = is_array($data['detectedLabels'] ?? null) ? $data['detectedLabels'] : [];
+        foreach ($labels as $label) {
+            if (is_string($label) && trim($label) !== '') {
+                $diseaseNames[mb_strtolower(trim($label), 'UTF-8')] = true;
             }
         }
-    } catch (Throwable $exception) {
-        error_log('Dashboard Firebase Auth user stats failed: ' . $exception->getMessage());
-        $userStatsError = 'Statistik pengguna Firebase Authentication gagal dimuat.';
+
+        if ((int) $scannedAtLocal->format('Y') !== $year) {
+            continue;
+        }
+        $monthlyScans[(int) $scannedAtLocal->format('n')]++;
+
+        $severity = is_string($data['severity'] ?? null) ? trim($data['severity']) : '';
+        if ($severity !== '') {
+            $severityCounts[$severity] = ($severityCounts[$severity] ?? 0) + 1;
+        }
+
+        $segments = explode('/', (string) $scan['path']);
+        $uid = count($segments) === 4 && $segments[0] === 'user' ? $segments[1] : '';
+        if ($uid !== '' && !array_key_exists($uid, $profileCache)) {
+            $profile = firebase_firestore_document('user/' . $uid);
+            $profileCache[$uid] = $profile['data'] ?? [];
+        }
+
+        $label = is_string($labels[0] ?? null) ? $labels[0] : 'Tidak diketahui';
+        $confidence = is_array($data['confidenceByLabel'] ?? null)
+            ? ($data['confidenceByLabel'][$label] ?? null)
+            : null;
+        $recent[] = [
+            'disease' => $label,
+            'confidence' => is_numeric($confidence) ? (float) $confidence : null,
+            'date' => $scannedAtLocal->format('Y-m-d H:i:s'),
+            'user' => is_string($profileCache[$uid]['nama'] ?? null)
+                ? $profileCache[$uid]['nama']
+                : null,
+            'severity' => $severity !== '' ? $severity : null,
+            'sort_at' => $scannedAtLocal->getTimestamp(),
+        ];
     }
 
-    $response = [
-        'registeredUsers' => $registeredUsers,
+    $severityDistribution = [];
+    foreach (firebase_firestore_list_documents('severity_levels') as $severityDocument) {
+        $severityData = $severityDocument['data'];
+        $label = $severityData['label'] ?? null;
+        if (is_string($label) && trim($label) !== '') {
+            $severityDistribution[$label] = [
+                'label' => $label,
+                'count' => (int) ($severityCounts[$label] ?? 0),
+            ];
+        }
+    }
+    foreach ($severityCounts as $label => $count) {
+        $severityDistribution[$label] ??= ['label' => $label, 'count' => $count];
+    }
+
+    usort(
+        $recent,
+        static fn (array $first, array $second): int => $second['sort_at'] <=> $first['sort_at']
+    );
+    $recentDetections = array_map(
+        static function (array $detection): array {
+            unset($detection['sort_at']);
+            return $detection;
+        },
+        array_slice($recent, 0, 5)
+    );
+
+    $applicationUsers = firebase_auth_list_users();
+    $activeUsers = 0;
+    foreach ($applicationUsers as $applicationUser) {
+        $lastLoginAt = $applicationUser['last_login_at'];
+        if (
+            $lastLoginAt instanceof DateTimeImmutable
+            && $lastLoginAt->setTimezone($timezone) >= $today
+            && $lastLoginAt->setTimezone($timezone) < $tomorrow
+        ) {
+            $activeUsers++;
+        }
+    }
+
+    echo json_encode([
+        'registeredUsers' => count($applicationUsers),
         'activeUsers' => $activeUsers,
         'year' => $year,
         'annualScanCount' => array_sum($monthlyScans),
         'monthlyScans' => array_values($monthlyScans),
-        'severityDistribution' => $severityDistribution,
+        'severityDistribution' => array_values($severityDistribution),
         'recentDetections' => $recentDetections,
-        'diseaseTypes' => 0,
+        'diseaseTypes' => count($diseaseNames),
         'updatedAt' => (new DateTimeImmutable('now', $timezone))->format(DATE_ATOM),
-        'errors' => $userStatsError === null ? [] : ['users' => $userStatsError],
-    ];
-
-    $diseaseTypes = database()->query(
-        "SELECT COUNT(DISTINCT LOWER(TRIM(nama_penyakit)))
-         FROM detection
-         WHERE TRIM(nama_penyakit) <> ''"
-    )->fetch_row()[0];
-    $response['diseaseTypes'] = (int) $diseaseTypes;
-
-    echo json_encode($response, JSON_THROW_ON_ERROR);
+        'errors' => [],
+    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
 } catch (Throwable $exception) {
-    error_log('Dashboard user stats failed: ' . $exception->getMessage());
+    error_log('Dashboard Firebase stats failed: ' . $exception->getMessage());
     http_response_code(500);
-    echo json_encode(['error' => 'Statistik pengguna gagal dimuat.'], JSON_THROW_ON_ERROR);
+    echo json_encode(['error' => 'Statistik Firebase gagal dimuat.'], JSON_THROW_ON_ERROR);
 }

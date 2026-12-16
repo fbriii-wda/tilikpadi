@@ -4,19 +4,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 require_login();
-require_once __DIR__ . '/config/database.php';
 
-$profileStatement = database()->prepare(
-    'SELECT role.nama_role
-     FROM `user` AS user
-     LEFT JOIN role ON role.id_role = user.id_role
-     WHERE user.id_user = ?
-     LIMIT 1'
-);
-$profileUserId = (int) $_SESSION['user']['id'];
-$profileStatement->bind_param('i', $profileUserId);
-$profileStatement->execute();
-$profileRole = $profileStatement->get_result()->fetch_column();
+$profileRole = (string) ($_SESSION['user']['role'] ?? 'Administrator');
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -65,6 +54,7 @@ $profileRole = $profileStatement->get_result()->fetch_column();
           <li class="sidebar-menu-item"><a href="management_penyakit.php" class="sidebar-menu-link" id="menu-basictables" title="Manajemen Penyakit &amp; Solusi"><i class="bi bi-bug"></i><span>Manajemen Penyakit &amp; Solusi</span></a></li>
           <li class="sidebar-menu-item"><a href="management_pengguna.php" class="sidebar-menu-link" id="menu-uiforms" title="Manajemen Pengguna"><i class="bi bi-people"></i><span>Manajemen Pengguna</span></a></li>
           <li class="sidebar-menu-item"><a href="riwayat_pemantauan.php" class="sidebar-menu-link" id="menu-uibuttons" title="Riwayat Pemantauan"><i class="bi bi-journal-text"></i><span>Riwayat Pemantauan</span></a></li>
+          <li class="sidebar-menu-item"><a href="detail_edukasi.php" class="sidebar-menu-link" id="menu-detail-edukasi" title="Detail Edukasi"><i class="bi bi-book-half"></i><span>Detail Edukasi</span></a></li>
         </ul>
       </div>
 
